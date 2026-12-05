@@ -1,0 +1,270 @@
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  Activity, ArrowLeftRight, ChartNoAxesCombined, ChevronDown, CircleAlert, FlaskConical,
+  LayoutDashboard, LockKeyhole, Menu, Moon, PanelLeftClose, PanelLeftOpen, Plus, Settings2,
+  Sun, Wallet, X,
+} from 'lucide-react'
+import { api } from './api'
+import { Dashboard } from './Dashboard'
+import { CURRENCIES } from './types'
+import type { Currency, Portfolio, SettingsData, Workspace } from './types'
+
+const Holdings = lazy(() => import('./Insights').then((module) => ({ default: module.Holdings })))
+const Analytics = lazy(() => import('./Insights').then((module) => ({ default: module.Analytics })))
+const Dividends = lazy(() => import('./Insights').then((module) => ({ default: module.Dividends })))
+const Settings = lazy(() => import('./Settings').then((module) => ({ default: module.Settings })))
+const Transactions = lazy(() => import('./Transactions').then((module) => ({ default: module.Transactions })))
+
+const pages = [
+  { id: 'dashboard', label: 'Overview', icon: LayoutDashboard, component: Dashboard },
+  { id: 'holdings', label: 'Holdings', icon: Wallet, component: Holdings },
+  { id: 'transactions', label: 'Transactions', icon: ArrowLeftRight, component: Transactions },
+  { id: 'analytics', label: 'Analytics', icon: ChartNoAxesCombined, component: Analytics },
+  { id: 'dividends', label: 'Dividends', icon: Activity, component: Dividends },
+  { id: 'settings', label: 'Settings', icon: Settings2, component: Settings },
+] as const
+
+function currentPage() {
+  const id = window.location.hash.slice(1).split('?')[0]
+  return pages.find((item) => item.id === id) ?? pages[0]
+}
+
+function initialWorkspace(): Workspace {
+  return sessionStorage.getItem('europortfolio-workspace') === 'demo' ? 'demo' : 'real'
+}
+
+function Sidebar({
+  active, collapsed, open, onClose, onCollapse, workspace, setWorkspace,
+}: {
+  active: string
+  collapsed: boolean
+  open: boolean
+  onClose: () => void
+  onCollapse: () => void
+  workspace: Workspace
+  setWorkspace: (workspace: Workspace) => void
+}) {
+  const workspaceLabel = workspace === 'demo' ? 'Demo portfolio' : 'Personal portfolio'
+  const WorkspaceIcon = workspace === 'demo' ? FlaskConical : LockKeyhole
+
+  return (
+    <>
+      {open && <button className="mobile-backdrop" aria-label="Close navigation" onClick={onClose} />}
+      <aside className={`sidebar ${open ? 'sidebar-open' : ''}`} aria-label="Sidebar">
+        <a className="brand" href="#dashboard" aria-label="EuroPortfolio overview" onClick={onClose}>
+          <img src="/mark.svg" alt="" width="29" height="29" />
+          <span className="brand-name">EuroPortfolio</span>
+        </a>
+        <div className="sidebar-content">
+          <div className="nav-heading">WORKSPACE</div>
+          <nav className="sidebar-nav" aria-label="Workspace">
+            {pages.slice(0, -1).map(({ id, label, icon: Icon }) => (
+              <a key={id} href={`#${id}`} title={label} onClick={onClose} aria-current={active === id ? 'page' : undefined}>
+                <Icon size={18} strokeWidth={1.75} /><span>{label}</span>
+              </a>
+            ))}
+          </nav>
+          <div className="sidebar-bottom">
+            <nav className="sidebar-nav" aria-label="Preferences">
+              <a href="#settings" title="Settings" onClick={onClose} aria-current={active === 'settings' ? 'page' : undefined}>
+                <Settings2 size={18} strokeWidth={1.75} /><span>Settings</span>
+              </a>
+            </nav>
+            <div className="sidebar-divider" />
+            <button type="button" className="workspace-picker" onClick={() => {
+              setWorkspace(workspace === 'demo' ? 'real' : 'demo')
+              onClose()
+            }} title={workspace === 'demo' ? 'Return to personal portfolio' : 'Open fictional demo'}>
+              <span className="workspace-icon"><WorkspaceIcon size={17} strokeWidth={1.7} /></span>
+              <span className="workspace-text"><strong>{workspaceLabel}</strong><small>{workspace === 'demo' ? 'Fictional data' : 'Local workspace'}</small></span>
+              <ArrowLeftRight size={14} className="workspace-switch-icon" />
+            </button>
+            <button className="collapse-control" type="button" onClick={onCollapse} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+              {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+              <span>Collapse sidebar</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+    </>
+  )
+}
+
+export default function App() {
+  const [page, setPage] = useState(currentPage)
+  const [workspace, changeWorkspace] = useState<Workspace>(initialWorkspace)
+  const [portfolio, setPortfolio] = useState<{ workspace: Workspace; data: Portfolio } | null>(null)
+  const [failure, setFailure] = useState('')
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('europortfolio-sidebar') === 'collapsed')
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const [mediaDark, setMediaDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches)
+  const [displayTheme] = useState<'dark' | 'light'>(() =>
+    localStorage.getItem('europortfolio-display-theme') === 'dark' ? 'dark' : 'light')
+  const [notice, setNotice] = useState('')
+  const [saving, setSaving] = useState(false)
+  const refreshVersion = useRef(0)
+  const latestWorkspace = useRef(workspace)
+  const attemptedEcbScope = useRef('')
+  const toastTimer = useRef<number | undefined>(undefined)
+  const data = portfolio?.workspace === workspace ? portfolio.data : null
+  const preference = data?.settings.theme ?? portfolio?.data.settings.theme ?? displayTheme
+  const theme = preference === 'system' ? (mediaDark ? 'dark' : 'light') : preference
+  const firstFxDate = workspace === 'real' && data?.settings.provider === 'ecb'
+    ? data.transactions.reduce<string | null>((earliest, transaction) => {
+      if (transaction.status !== 'confirmed' || transaction.date > data.summary.as_of) return earliest
+      if (transaction.currency === 'EUR' && data.settings.base_currency === 'EUR') return earliest
+      return earliest === null || transaction.date < earliest ? transaction.date : earliest
+    }, null) : null
+  const ecbScope = firstFxDate && data ? `${data.summary.as_of}/${firstFxDate}` : null
+
+  const notify = useCallback((message: string) => {
+    window.clearTimeout(toastTimer.current)
+    setNotice(message)
+    toastTimer.current = window.setTimeout(() => setNotice(''), 4500)
+  }, [])
+
+  const refresh = useCallback(async () => {
+    if (latestWorkspace.current !== workspace) return
+    const version = ++refreshVersion.current
+    try {
+      const result = await api<Portfolio>('/portfolio', workspace)
+      if (version === refreshVersion.current && latestWorkspace.current === workspace) {
+        setPortfolio({ workspace, data: result })
+        setFailure('')
+      }
+    } catch (error) {
+      if (version === refreshVersion.current && latestWorkspace.current === workspace) {
+        setFailure(error instanceof Error ? error.message : 'The portfolio could not be loaded.')
+      }
+      throw error
+    }
+  }, [workspace])
+
+  function setWorkspace(next: Workspace) {
+    if (latestWorkspace.current === next) return
+    latestWorkspace.current = next
+    refreshVersion.current++
+    setFailure('')
+    sessionStorage.setItem('europortfolio-workspace', next)
+    changeWorkspace(next)
+  }
+
+  useEffect(() => {
+    const handleHash = () => {
+      setPage(currentPage())
+      setMobileOpen(false)
+    }
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileOpen(false)
+    }
+    window.addEventListener('hashchange', handleHash)
+    window.addEventListener('keydown', handleKey)
+    const media = matchMedia('(prefers-color-scheme: dark)')
+    const updateMedia = (event: MediaQueryListEvent) => setMediaDark(event.matches)
+    media.addEventListener('change', updateMedia)
+    return () => {
+      window.removeEventListener('hashchange', handleHash)
+      window.removeEventListener('keydown', handleKey)
+      media.removeEventListener('change', updateMedia)
+      window.clearTimeout(toastTimer.current)
+    }
+  }, [])
+
+  useEffect(() => { void refresh().catch(() => undefined) }, [refresh])
+
+  useEffect(() => {
+    if (!ecbScope || attemptedEcbScope.current === ecbScope) return
+    attemptedEcbScope.current = ecbScope
+    void api<{ cached: boolean }>('/rates/refresh', 'real', { method: 'POST' })
+      .then(({ cached }) => cached ? undefined : refresh())
+      .catch(() => undefined)
+  }, [ecbScope, refresh])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    localStorage.setItem('europortfolio-display-theme', theme)
+  }, [theme])
+
+  useEffect(() => {
+    document.title = `${page.label} · EuroPortfolio`
+  }, [page])
+
+  async function savePreference(update: Partial<SettingsData>) {
+    if (!data) return
+    setSaving(true)
+    try {
+      await api('/settings', workspace, { method: 'PUT', body: JSON.stringify({ ...data.settings, ...update }) })
+      await refresh()
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'The setting could not be saved.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  function addTransaction() {
+    if (page.id === 'transactions') window.dispatchEvent(new Event('europortfolio:new-transaction'))
+    else window.location.hash = 'transactions?new=1'
+  }
+
+  function collapseSidebar() {
+    const next = !collapsed
+    setCollapsed(next)
+    localStorage.setItem('europortfolio-sidebar', next ? 'collapsed' : 'expanded')
+  }
+
+  const Page = page.component
+  return (
+    <div className={`app-shell ${collapsed ? 'sidebar-collapsed' : ''}`}>
+      <a className="skip-link" href="#main-content" onClick={(event) => {
+        event.preventDefault()
+        document.getElementById('main-content')?.focus()
+      }}>Skip to content</a>
+      <Sidebar active={page.id} collapsed={collapsed} open={mobileOpen} onClose={() => setMobileOpen(false)}
+        onCollapse={collapseSidebar} workspace={workspace} setWorkspace={setWorkspace} />
+      <div className="app-content">
+        <header className="topbar">
+          <div className="topbar-left">
+            <button className="icon-button mobile-menu" type="button" onClick={() => setMobileOpen(!mobileOpen)}
+              aria-label={mobileOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={mobileOpen}><Menu size={21} /></button>
+            <span className="topbar-context">Portfolio</span><span className="breadcrumb-separator">/</span><span className="topbar-page">{page.label}</span>
+          </div>
+          <div className="topbar-actions">
+            {workspace === 'demo' && <button className="demo-pill" type="button" onClick={() => setWorkspace('real')} aria-label="Fictional demo" title="Return to personal portfolio">
+              <FlaskConical size={14} aria-hidden /><span className="demo-label">Fictional demo</span><span className="demo-label-short" aria-hidden>Demo</span><X className="demo-exit" size={12} aria-hidden />
+            </button>}
+            <label className="currency-control" title="Reporting currency">
+              <span className="sr-only">Reporting currency</span>
+              <select value={data?.settings.base_currency ?? 'EUR'} disabled={!data || saving}
+                onChange={(event) => void savePreference({ base_currency: event.target.value as Currency })}>
+                {CURRENCIES.map((currency) => <option key={currency}>{currency}</option>)}
+              </select>
+              <ChevronDown size={13} aria-hidden />
+            </label>
+            <button className="icon-button theme-control" type="button" disabled={!data || saving}
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              onClick={() => void savePreference({ theme: theme === 'dark' ? 'light' : 'dark' })}>
+              {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
+            {page.id !== 'transactions' && <button className="button primary topbar-add" type="button" onClick={addTransaction} disabled={!data}>
+              <Plus size={17} /><span>Add transaction</span>
+            </button>}
+          </div>
+        </header>
+        <main className="main-content" id="main-content" tabIndex={-1}>
+          {failure && <div className="error-banner" role="alert">
+            <CircleAlert size={18} /><div><strong>Portfolio could not be loaded</strong><p>{failure}</p></div>
+            <button className="button" onClick={() => void refresh().catch(() => undefined)}>Try again</button>
+          </div>}
+          {data
+            ? <Suspense fallback={<div className="loading-view" role="status"><span className="spinner" /><p>Loading page…</p></div>}>
+              <Page key={`${workspace}:${page.id}`} data={data} workspace={workspace} refresh={refresh} setWorkspace={setWorkspace} notify={notify} />
+            </Suspense>
+            : !failure && <div className="loading-view" role="status"><span className="spinner" /><p>Loading portfolio…</p></div>}
+        </main>
+      </div>
+      {notice && <div className="toast" role="status"><span>{notice}</span><button className="icon-button" aria-label="Dismiss message" onClick={() => setNotice('')}><X size={16} /></button></div>}
+    </div>
+  )
+}
