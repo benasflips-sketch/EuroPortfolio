@@ -210,3 +210,31 @@ def test_empty_portfolio_returns_zero_balances_and_unavailable_returns():
     assert result["summary"]["twr"] is None
     assert result["summary"]["xirr"] is None
     assert not result["history"]
+
+
+def test_fifo_uses_each_original_exchange_rate_across_partial_lot_disposal():
+    rows = [
+        event("deposit", currency="USD", amount="2000", fx_rate="0.80"),
+        event("buy", currency="USD", quantity="10", price="100", fee="10", fx_rate="0.80"),
+        event("buy", "2026-03-03", currency="USD", quantity="5", price="105", fx_rate="0.90"),
+        event("sell", "2026-03-04", currency="USD", quantity="12", price="120", fee="5", fx_rate="0.85"),
+    ]
+    prices = [
+        quote("2026-03-02", "100", "USD"),
+        quote("2026-03-03", "105", "USD"),
+        quote("2026-03-04", "115", "USD"),
+    ]
+    rates = [
+        rate("2026-03-02", "0.80"),
+        rate("2026-03-03", "0.90"),
+        rate("2026-03-04", "0.83"),
+    ]
+    result = report(rows, prices, rates, day="2026-03-04")
+    summary = result["summary"]
+    position = result["holdings"][0]
+    assert position["quantity"] == D(3)
+    assert position["cost_basis"] == D("283.50")
+    assert position["realized"] == D("222.75")
+    assert position["unrealized"] == D("2.85")
+    assert position["asset_effect"] + position["fx_effect"] == position["total_return"]
+    assert summary["asset_effect"] + summary["fx_effect"] == summary["total_return"]

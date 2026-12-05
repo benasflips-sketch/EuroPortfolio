@@ -1,0 +1,159 @@
+"""Validation at the HTTP and import boundaries."""
+
+from datetime import date as CalendarDate
+from decimal import Decimal
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+Currency = Literal["EUR", "USD", "GBP", "CHF", "JPY", "SEK", "NOK", "CAD", "AUD"]
+CURRENCIES = ("EUR", "USD", "GBP", "CHF", "JPY", "SEK", "NOK", "CAD", "AUD")
+Workspace = Literal["real", "demo"]
+TransactionType = Literal["buy", "sell", "dividend", "deposit", "withdrawal", "fee", "split"]
+PositiveDecimal = Annotated[Decimal, Field(gt=0, max_digits=30, decimal_places=20)]
+NonnegativeDecimal = Annotated[Decimal, Field(ge=0, max_digits=30, decimal_places=20)]
+Symbol = Annotated[str, Field(max_length=32)]
+Code = Annotated[str, Field(max_length=32)]
+ShortText = Annotated[str, Field(max_length=200)]
+Identifier = Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9._-]+$")]
+MAX_CSV_LENGTH = 2_000_000
+RecordDate = Annotated[CalendarDate, Field(ge=CalendarDate(1900, 1, 1))]
+
+
+class Record(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class TransactionInput(Record):
+    date: RecordDate
+    type: TransactionType
+    name: ShortText = ""
+    ticker: Symbol = ""
+    isin: Code = ""
+    exchange: Code = ""
+    asset_type: ShortText = ""
+    sector: ShortText = ""
+    country: ShortText = ""
+    currency: Currency = "EUR"
+    quantity: NonnegativeDecimal = Decimal(0)
+    price: NonnegativeDecimal = Decimal(0)
+    amount: NonnegativeDecimal = Decimal(0)
+    fee: NonnegativeDecimal = Decimal(0)
+    tax: NonnegativeDecimal = Decimal(0)
+    fx_rate: PositiveDecimal | None = None
+    broker: ShortText = ""
+    notes: Annotated[str, Field(max_length=2_000)] = ""
+    status: Literal["confirmed", "estimated"] = "confirmed"
+
+    @field_validator("ticker", "isin", "exchange", "currency", mode="before")
+    @classmethod
+    def uppercase_codes(cls, value):
+        return value.strip().upper() if isinstance(value, str) else value
+
+    @field_validator("quantity", "price", "amount", "fee", "tax", mode="before")
+    @classmethod
+    def blank_decimal_as_zero(cls, value):
+        return Decimal(0) if value is None or value == "" else value
+
+    @field_validator("fx_rate", mode="before")
+    @classmethod
+    def blank_rate_as_null(cls, value):
+        return None if value == "" else value
+
+    @model_validator(mode="after")
+    def validate_transaction(self):
+        if self.status == "estimated" and self.type != "dividend":
+            raise ValueError("Only dividends can be marked estimated.")
+        if self.type in {"buy", "sell", "split", "dividend"} and not (self.ticker or self.isin):
+            raise ValueError("Enter a ticker or ISIN for this transaction.")
+        if self.type in {"buy", "sell"} and (self.quantity == 0 or self.price == 0):
+            raise ValueError("Enter a positive quantity and price.")
+        if self.type == "split" and self.quantity == 0:
+            raise ValueError("Enter a positive split factor.")
+        if self.type in {"deposit", "withdrawal", "dividend", "fee"} and self.amount == 0:
+            raise ValueError("Enter a positive gross amount.")
+        if self.type == "dividend" and self.tax + self.fee > self.amount:
+            raise ValueError("Withholding and fees cannot exceed the gross dividend.")
+        if self.fx_rate is not None and self.currency == "EUR" and self.fx_rate != 1:
+            raise ValueError("The EUR exchange rate must equal 1.")
+        return self
+
+
+class TransactionCreate(TransactionInput):
+    id: Identifier | None = None
+
+
+class Transaction(TransactionInput):
+    id: Identifier
+
+
+class Price(Record):
+    ticker: Symbol = Field(min_length=1)
+    exchange: Code = ""
+    date: RecordDate
+    currency: Currency
+    price: NonnegativeDecimal
+    source: Literal["manual", "demo"] = "manual"
+
+    @field_validator("ticker", "exchange", "currency", mode="before")
+    @classmethod
+    def uppercase_codes(cls, value):
+        return value.strip().upper() if isinstance(value, str) else value
+
+
+class Rate(Record):
+    date: RecordDate
+    currency: Currency
+    rate: PositiveDecimal
+    source: Literal["manual", "ecb", "demo"] = "manual"
+
+    @field_validator("currency", mode="before")
+    @classmethod
+    def uppercase_currency(cls, value):
+        return value.strip().upper() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_eur_rate(self):
+        if self.currency == "EUR" and self.rate != 1:
+            raise ValueError("The EUR exchange rate must equal 1.")
+        return self
+
+
+class Settings(Record):
+    base_currency: Currency = "EUR"
+    cost_basis: Literal["fifo", "average"] = "fifo"
+    benchmark_ticker: Symbol = ""
+    benchmark_exchange: Code = ""
+    theme: Literal["dark", "light", "system"] = "light"
+    number_locale: Annotated[str, Field(pattern=r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$")] = "en-IE"
+    date_format: Literal["locale", "iso"] = "locale"
+    provider: Literal["manual", "ecb"] = "ecb"
+
+    @field_validator("base_currency", "benchmark_ticker", "benchmark_exchange", mode="before")
+    @classmethod
+    def uppercase_codes(cls, value):
+        return value.strip().upper() if isinstance(value, str) else value
+
+
+class CsvInput(Record):
+    model_config = ConfigDict(str_strip_whitespace=False)
+
+    csv: Annotated[str, Field(min_length=1, max_length=MAX_CSV_LENGTH)]
+
+
+class MappedCsv(CsvInput):
+    mapping: Annotated[dict[str, str], Field(max_length=40)] = Field(default_factory=dict)
+
+
+class RateRefresh(Record):
+    start: RecordDate | None = None
+    end: RecordDate | None = None
+
+
+class Backup(Record):
+    version: Literal[1]
+    workspace: Workspace = "real"
+    settings: Settings
+    transactions: Annotated[list[Transaction], Field(max_length=100_000)]
+    prices: Annotated[list[Price], Field(max_length=250_000)]
+    rates: Annotated[list[Rate], Field(max_length=150_000)]
