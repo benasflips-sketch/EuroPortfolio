@@ -221,3 +221,21 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# EuroPortfolio local data, exports, and environment overrides
+/data/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+europortfolio-*.json
+europortfolio-*.csv
+.env.*
+!.env.example
+
+# Frontend dependencies and generated output
+node_modules/
+coverage/
+*.tsbuildinfo
+playwright-report/
+test-results/

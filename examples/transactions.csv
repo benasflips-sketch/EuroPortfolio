@@ -1,0 +1,4 @@
+date,type,name,ticker,isin,exchange,asset_type,sector,country,currency,quantity,price,amount,fee,tax,fx_rate,broker,notes,status
+2026-03-02,deposit,,,,,,,,USD,,,1000,0,0,0.9090909090909091,Example Broker,Illustrative deposit,
+2026-03-02,buy,Example Industrial,EXI,,XNAS,Stock,Industrials,US,USD,10,100,,0,0,0.9090909090909091,Example Broker,Illustrative purchase,
+2026-03-31,dividend,Example Industrial,EXI,,XNAS,Stock,Industrials,US,USD,,,10,0,1.5,0.8333333333333333,Example Broker,Illustrative dividend,confirmed

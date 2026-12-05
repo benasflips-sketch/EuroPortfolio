@@ -1,2 +1,94 @@
 # EuroPortfolio
-Open source, multi currency investment portfolio tracker for eurpoean investors
+
+EuroPortfolio is a local-first, open-source investment portfolio tracker for multi-currency portfolios. It brings transactions from different brokers into one ledger and shows how much of a return came from asset prices and how much came from exchange rates. EUR is the default reporting currency.
+
+A fresh installation opens an empty real portfolio in the light theme. Use the fictional demo to explore the app before entering real financial data. The demo has its own ledger, price history and exchange rates.
+
+![EuroPortfolio dashboard using the fictional demo portfolio](docs/screenshots/dashboard.png)
+
+## Features
+
+- Record buys, sells, dividends, deposits, withdrawals, trading fees and stock splits. Edit, duplicate, sort, filter or search transactions and undo or redo ledger changes.
+- Map and validate a broker CSV before import, detect duplicates, and export your ledger as CSV.
+- View positions, cost basis, cash balances, daily change, contributions and realized and unrealized gains across EUR, USD, GBP, CHF, JPY, SEK, NOK, CAD and AUD.
+- Review historical valuations, allocation, drawdown, dividends, time-weighted and money-weighted returns, and comparisons with a benchmark for which you supply prices.
+- Enter prices and FX rates manually and import prices in bulk. When the real portfolio needs currency conversion, the app checks for ECB rates in the background. You can also refresh rates from Settings. Saved prices and rates are available offline.
+- Switch between light and dark themes, change the reporting currency and display formats, choose FIFO or weighted-average accounting, and back up or restore your portfolio locally.
+
+![EuroPortfolio transaction ledger using the fictional demo portfolio](docs/screenshots/transactions.png)
+
+## Installation and launch
+
+You'll need Python 3.11 or newer, Node.js 22.12 or newer, and npm. Run these commands from the repository root in a POSIX shell.
+
+```sh
+python -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements.txt
+npm --prefix frontend ci
+npm --prefix frontend run build
+.venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 3000 --no-access-log
+```
+
+Open [EuroPortfolio](http://127.0.0.1:3000). FastAPI serves the built app and API on the same origin. On Windows, use `.venv\Scripts\python.exe` in place of `.venv/bin/python`.
+
+SQLite creates the local database under `data/` by default. Set `EUROPORTFOLIO_DB` before launch to use a different local file. The optional [environment example](.env.example) lists the available overrides. Use Settings to download a backup before moving or replacing your database.
+
+## Development
+
+Install the development dependencies and launch the API in one terminal.
+
+```sh
+python -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements-dev.txt
+.venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8010 --reload --no-access-log
+```
+
+Launch Vite in another terminal. It proxies API requests to the local FastAPI server.
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend run dev
+```
+
+Open the URL Vite prints. To run the same checks as CI, use these commands.
+
+```sh
+.venv/bin/python -m pytest -q
+.venv/bin/python -m ruff check backend tests
+npm --prefix frontend run test
+npm --prefix frontend run typecheck
+npm --prefix frontend run lint
+npm --prefix frontend run build
+```
+
+## Architecture
+
+| Path | Role |
+| --- | --- |
+| [frontend/](frontend/) | React, TypeScript, Vite, Tailwind CSS and Recharts for the responsive interface |
+| [backend/](backend/) | FastAPI service, SQLAlchemy persistence, market data adapters and the Decimal accounting engine |
+| [tests/](tests/) | Pytest financial engine and API checks |
+| [docs/](docs/) | Financial methodology, data formats, and application screenshots |
+| [examples/](examples/) | Fictional CSV files for trying the import workflows |
+| [.github/workflows/](.github/workflows/) | GitHub Actions for tests, lint, type checking and the production build |
+
+The accounting engine replays the ledger and prices through the valuation date. Original trade amounts and execution FX rates stay attached to ledger records. Calculations use Python Decimal and cross rates derived from EUR reference rates. The API sends monetary values as decimal strings and the browser rounds them for display. See the [complete calculation methodology](docs/methodology.md) and [input formats](docs/data.md).
+
+## Privacy and limitations
+
+- EuroPortfolio runs as a single-user local service without mandatory accounts or telemetry. Keep it bound to loopback. The database, exported transactions and downloaded backups can contain private financial information.
+- Equity and ETF prices come from your entries or CSVs. The app can calculate historical performance only on dates with enough price and FX coverage. The 1D range uses daily closes, with no intraday feed.
+- The ECB supplies reference exchange rates for working days. These rates can differ from what a broker charged. Record the broker's execution rate when you have it.
+- Benchmark comparisons use uploaded price data converted to the reporting currency. Benchmark results are labeled as price returns. Use a price series with a consistent treatment of distributions.
+- Asset geography and sector use your ledger metadata. ETF look-through and jurisdiction-specific tax reporting are outside the current feature set. Portfolio calculations are for recordkeeping and analysis.
+
+## Roadmap
+
+1. Add broker-specific import profiles and reusable column mappings.
+2. Add optional licensed market data providers with explicit provenance and coverage.
+3. Add portable backup and migration verification across releases.
+4. Expand support for corporate actions and user-supplied total-return benchmarks.
+
+See [Contributing](CONTRIBUTING.md) to run checks, report issues or send a patch. See the [security policy](SECURITY.md) for private vulnerability reporting.
+
+EuroPortfolio is available under the [MIT License](LICENSE).

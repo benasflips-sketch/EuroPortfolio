@@ -1,0 +1,17 @@
+name: Feature request
+description: Describe an improvement to a portfolio workflow
+body:
+  - type: textarea
+    id: context
+    attributes:
+      label: What are you trying to do?
+      description: Describe the workflow and where it currently falls short.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What change would help?
+      description: Include a fictional example if it would clarify the request.
+    validations:
+      required: true

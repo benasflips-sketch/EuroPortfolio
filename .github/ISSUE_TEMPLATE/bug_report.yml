@@ -1,0 +1,23 @@
+name: Bug report
+description: Report incorrect behavior, a calculation discrepancy or a broken interaction
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use the demo portfolio or fictional transactions. For a calculation issue, include the input prices and exchange rates.
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Expected and observed results
+      description: Include your expected calculation if applicable.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Version or commit, operating system, and browser
+    validations:
+      required: true
