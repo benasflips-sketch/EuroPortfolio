@@ -3,7 +3,7 @@ import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { api } from './api'
 import { dateLabel, money, number } from './format'
 import { isoToday, LedgerDialog, saveDownload } from './LedgerDialog'
-import { CURRENCIES, type PageProps, type Price, type Rate, type SettingsData } from './types'
+import { CURRENCIES, QUOTE_CURRENCIES, type PageProps, type Price, type Rate, type SettingsData } from './types'
 import './ledger.css'
 
 const LOCALES: Record<string, string> = {
@@ -158,7 +158,7 @@ function Prices({ data, workspace, refresh, notify }: PageProps) {
   const { error, busy, run } = useSettingsAction()
   const [priceLimit, setPriceLimit] = useState(50)
   const rows = useMemo(() => [...data.prices].sort((a, b) => b.date.localeCompare(a.date) || a.ticker.localeCompare(b.ticker)), [data.prices])
-  const assets = useMemo(() => [...new Map(data.transactions.filter(item => item.ticker).map(item => [
+  const assets = useMemo(() => [...new Map(data.transactions.filter(item => item.ticker && (item.type === 'buy' || item.type === 'sell')).map(item => [
     `${item.ticker}:${item.exchange}`, { ticker: item.ticker, exchange: item.exchange, currency: item.currency },
   ])).entries()], [data.transactions])
   const assetKey = assets.some(([key]) => key === `${quote.ticker}:${quote.exchange}`) ? `${quote.ticker}:${quote.exchange}` : ''
@@ -229,12 +229,13 @@ function Prices({ data, workspace, refresh, notify }: PageProps) {
           <label className="ledger-field">
             <span>Quote currency</span>
             <select value={quote.currency} onChange={event => update('currency', event.target.value as Price['currency'])}>
-              {CURRENCIES.map(currency => <option key={currency}>{currency}</option>)}
+              {QUOTE_CURRENCIES.map(currency => <option key={currency} value={currency}>{currency === 'GBX' ? 'GBX (British pence)' : currency}</option>)}
             </select>
           </label>
           <label className="ledger-field">
             <span>Price per share *</span>
             <input type="number" step="any" min={0} required value={quote.price} onChange={event => update('price', event.target.value)} />
+            {quote.currency === 'GBX' && <small>Enter the price in pence, for example 120 for £1.20.</small>}
           </label>
         </div>
         <div className="ledger-settings-actions">
@@ -245,7 +246,7 @@ function Prices({ data, workspace, refresh, notify }: PageProps) {
         <label className="ledger-field">
           <span>Import historical prices</span>
           <input key={fileVersion} type="file" accept=".csv,text/csv" onChange={event => setPriceFile(event.target.files?.[0] ?? null)} />
-          <small>CSV columns: ticker, exchange, date, currency, price. Use YYYY-MM-DD dates.</small>
+          <small>Use the ticker, exchange, date, currency, and price columns with YYYY-MM-DD dates. Use GBX for pence quotes and GBP for pound quotes.</small>
         </label>
         <div className="ledger-settings-actions">
           <button type="submit" className="button" disabled={!priceFile || Boolean(busy)}><FileUp size={16} />{busy === 'import' ? 'Importing…' : 'Import prices'}</button>
@@ -257,12 +258,12 @@ function Prices({ data, workspace, refresh, notify }: PageProps) {
         {rows.length ? (
           <div className="table-scroll ledger-market-table">
             <table className="data-table">
-              <thead><tr><th>Ticker</th><th>Exchange</th><th>Date</th><th>Price</th><th>Source</th><th><span className="ledger-sr-only">Actions</span></th></tr></thead>
+              <thead><tr><th>Ticker</th><th>Exchange</th><th>Date</th><th>Price</th><th>Currency</th><th>Source</th><th><span className="ledger-sr-only">Actions</span></th></tr></thead>
               <tbody>
                 {rows.slice(0, priceLimit).map(row => (
                   <tr key={`${row.ticker}/${row.exchange}/${row.date}`}>
                     <td>{row.ticker}</td><td>{row.exchange || '—'}</td><td>{dateLabel(row.date, data.settings)}</td>
-                    <td>{money(row.price, row.currency, data.settings.number_locale, 4)}</td><td>{row.source}</td>
+                    <td>{money(row.price, row.currency, data.settings.number_locale, 4)}</td><td>{row.currency}</td><td>{row.source}</td>
                     <td>
                       <button className="ledger-text-link" type="button" onClick={() => {
                         setQuote(row)
@@ -287,14 +288,25 @@ function blankRate(): Rate {
   return { date: isoToday(), currency: 'USD', rate: '', source: 'manual' }
 }
 
+function rateSourceLabel(source: Rate['source']) {
+  if (source === 'ecb') return 'ECB'
+  if (source === 'manual') return 'Manual override'
+  return source === 'demo' ? 'Fictional demo' : source
+}
+
 function Rates({ data, workspace, refresh, notify }: PageProps) {
   const [rate, setRate] = useState(blankRate)
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
   const [rateLimit, setRateLimit] = useState(50)
   const { error, busy, run } = useSettingsAction()
-  const rows = useMemo(() => [...data.rates].sort((a, b) => b.date.localeCompare(a.date) || a.currency.localeCompare(b.currency)), [data.rates])
+  const rows = useMemo(() => [...data.rates].sort((a, b) =>
+    b.date.localeCompare(a.date) || a.currency.localeCompare(b.currency) || Number(b.source === 'manual') - Number(a.source === 'manual'),
+  ), [data.rates])
   const canRefresh = workspace === 'real' && data.settings.provider === 'ecb'
+  const today = isoToday()
+  const latest = rows.find(row => row.currency === rate.currency && row.date <= today)
+  const latestAge = latest ? (Date.parse(today) - Date.parse(latest.date)) / 86_400_000 : null
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -332,7 +344,7 @@ function Rates({ data, workspace, refresh, notify }: PageProps) {
               <input type="date" min={start || '1999-01-04'} max={isoToday()} value={end} onChange={event => setEnd(event.target.value)} />
             </label>
           </div>
-          <p className="ledger-help">Leave the dates blank to refresh recent ECB reference rates. Your overrides take precedence.</p>
+          <p className="ledger-help">Leave the dates blank to refresh ECB reference rates for your portfolio. Historical lookups use an eligible rate on or before the transaction date, with manual overrides taking precedence on the same date.</p>
           <div className="ledger-settings-actions"><button type="submit" className="button" disabled={Boolean(busy)}>
             <RefreshCw size={16} />{busy === 'refresh' ? 'Refreshing…' : 'Refresh ECB rates'}
           </button></div>
@@ -355,6 +367,14 @@ function Rates({ data, workspace, refresh, notify }: PageProps) {
             <input type="number" min={0} step="any" required value={rate.rate} onChange={event => setRate(current => ({ ...current, rate: event.target.value }))} />
           </label>
         </div>
+        <p className="ledger-help">
+          The GBP reference rate also supplies GBX. EuroPortfolio divides the GBP rate by 100 to get euros per penny.
+        </p>
+        <p className="ledger-help">
+          {latest
+            ? `Latest stored ${rate.currency} rate · ${dateLabel(latest.date, data.settings)} · ${rateSourceLabel(latest.source)} · ${latestAge === 0 ? 'today' : `${latestAge} ${latestAge === 1 ? 'day' : 'days'} old`}`
+            : `No stored rate for ${rate.currency}.`}
+        </p>
         <div className="ledger-settings-actions"><button type="submit" className="button" disabled={Boolean(busy)}>
           <Plus size={16} />{busy === 'rate' ? 'Saving…' : 'Save manual rate'}
         </button></div>
@@ -365,12 +385,12 @@ function Rates({ data, workspace, refresh, notify }: PageProps) {
         {rows.length ? (
           <div className="table-scroll ledger-market-table">
             <table className="data-table">
-              <thead><tr><th>Date</th><th>Currency</th><th>EUR per unit</th><th>Source</th><th><span className="ledger-sr-only">Actions</span></th></tr></thead>
+              <thead><tr><th>Effective date</th><th>Currency</th><th>EUR per unit</th><th>Source</th><th><span className="ledger-sr-only">Actions</span></th></tr></thead>
               <tbody>
                 {rows.slice(0, rateLimit).map(row => (
-                  <tr key={`${row.date}/${row.currency}`}>
+                  <tr key={`${row.date}/${row.currency}/${row.source}`}>
                     <td>{dateLabel(row.date, data.settings)}</td><td>{row.currency}</td>
-                    <td>{number(row.rate, data.settings.number_locale, 10)}</td><td>{row.source}</td>
+                    <td>{number(row.rate, data.settings.number_locale, 10)}</td><td>{rateSourceLabel(row.source)}</td>
                     <td>
                       <button className="ledger-text-link" type="button" onClick={() => {
                         setRate(row)

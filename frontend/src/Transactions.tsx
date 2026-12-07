@@ -3,11 +3,11 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api, apiUrl } from './api'
 import { dateLabel, money, number } from './format'
 import { isoToday, LedgerDialog } from './LedgerDialog'
-import { CURRENCIES, type PageProps, type Transaction } from './types'
+import { QUOTE_CURRENCIES, type PageProps, type Transaction } from './types'
 import './ledger.css'
 
 type TransactionType = Transaction['type']
-type TransactionDraft = Omit<Transaction, 'id' | 'total_value'>
+type TransactionDraft = Omit<Transaction, 'id' | 'total_value' | 'fx_date' | 'fx_source'>
 type DecimalField = 'quantity' | 'price' | 'amount' | 'fee' | 'tax' | 'fx_rate'
 type OrderField = 'date' | 'type' | 'name' | 'broker' | 'currency' | 'quantity' | 'price' | 'total_value'
 type Order = { field: OrderField; direction: 1 | -1 }
@@ -25,7 +25,7 @@ const TYPE_LABELS: Record<TransactionType, string> = {
   split: 'Stock split',
 }
 
-const IMPORT_FIELDS: { key: keyof TransactionDraft; label: string; aliases?: string[] }[] = [
+const IMPORT_FIELDS: { key: keyof Omit<Transaction, 'id' | 'total_value'>; label: string; aliases?: string[] }[] = [
   { key: 'date', label: 'Date', aliases: ['transaction date', 'execution date'] },
   { key: 'type', label: 'Type', aliases: ['transaction type', 'action'] },
   { key: 'currency', label: 'Currency', aliases: ['transaction currency'] },
@@ -42,6 +42,8 @@ const IMPORT_FIELDS: { key: keyof TransactionDraft; label: string; aliases?: str
   { key: 'fee', label: 'Fees', aliases: ['fee', 'commission', 'trading fees'] },
   { key: 'tax', label: 'Withholding tax', aliases: ['tax'] },
   { key: 'fx_rate', label: 'Execution FX rate', aliases: ['exchange rate', 'exchange rate at execution'] },
+  { key: 'fx_date', label: 'FX effective date' },
+  { key: 'fx_source', label: 'FX rate source' },
   { key: 'broker', label: 'Broker', aliases: ['account'] },
   { key: 'notes', label: 'Notes', aliases: ['memo'] },
   { key: 'status', label: 'Status' },
@@ -72,9 +74,11 @@ function newDraft(currency: Transaction['currency']): TransactionDraft {
 }
 
 function toDraft(transaction: Transaction): TransactionDraft {
-  const { id, total_value, ...draft } = transaction
+  const { id, total_value, fx_date, fx_source, ...draft } = transaction
   void id
   void total_value
+  void fx_date
+  void fx_source
   return draft
 }
 
@@ -139,7 +143,28 @@ function defaultMapping(columns: string[]) {
   }))
 }
 
-function TransactionFields({ draft, setDraft }: { draft: TransactionDraft; setDraft: (value: TransactionDraft) => void }) {
+function executionRateHint(draft: TransactionDraft, existing: Transaction | undefined, settings: PageProps['data']['settings']) {
+  const unit = draft.currency === 'GBX' ? '1 penny (GBX)' : `1 ${draft.currency}`
+  const instruction = `Enter euros per ${unit}.`
+  const saved = existing?.date === draft.date && existing.currency === draft.currency && existing.fx_rate
+  if (saved && existing) {
+    const sources: Record<string, string> = { execution: 'Execution override', manual: 'Manual cache override', ecb: 'ECB reference rate', demo: 'Demo rate', identity: 'Identity rate' }
+    const source = sources[existing.fx_source ?? ''] ?? 'Saved execution rate'
+    const effectiveDate = existing.fx_date ? ` · ${dateLabel(existing.fx_date, settings)}` : ''
+    return `${instruction} ${source}${effectiveDate}. Enter a new value to correct this transaction’s rate.`
+  }
+  const cacheHint = draft.currency === 'GBX'
+    ? 'Leave blank to use the eligible GBP rate divided by 100.'
+    : 'Leave blank to use the eligible cached rate on or before the transaction date.'
+  return `${instruction} ${cacheHint} If a historical rate is unavailable, the affected P&L stays unavailable.`
+}
+
+function TransactionFields({ draft, setDraft, existing, settings }: {
+  draft: TransactionDraft
+  setDraft: (value: TransactionDraft) => void
+  existing?: Transaction
+  settings: PageProps['data']['settings']
+}) {
   const update = <K extends keyof TransactionDraft>(key: K, value: TransactionDraft[K]) => setDraft({ ...draft, [key]: value })
   const isTrade = draft.type === 'buy' || draft.type === 'sell'
   const isDividend = draft.type === 'dividend'
@@ -184,8 +209,9 @@ function TransactionFields({ draft, setDraft }: { draft: TransactionDraft; setDr
       <label className="ledger-field">
         <span>Currency</span>
         <select value={draft.currency} onChange={event => setDraft({ ...draft, currency: event.target.value as Transaction['currency'], fx_rate: null })}>
-          {CURRENCIES.map(currency => <option key={currency}>{currency}</option>)}
+          {QUOTE_CURRENCIES.map(currency => <option key={currency} value={currency}>{currency === 'GBX' ? 'GBX (British pence)' : currency}</option>)}
         </select>
+        {draft.currency === 'GBX' && !isSplit && <small>Enter prices and amounts in pence. For example, enter 120 for £1.20.</small>}
       </label>
       {isDividend && (
         <label className="ledger-field">
@@ -203,7 +229,7 @@ function TransactionFields({ draft, setDraft }: { draft: TransactionDraft; setDr
       {(isTrade || isDividend) && decimalInput('fee', 'Trading fees')}
       {isDividend && decimalInput('tax', 'Withholding tax')}
       {draft.currency !== 'EUR' && draft.status !== 'estimated' && !isSplit &&
-        decimalInput('fx_rate', 'Execution FX rate', false, `EUR per 1 ${draft.currency}. Leave blank to use a cached rate for this date.`)}
+        decimalInput('fx_rate', 'Execution FX rate', false, executionRateHint(draft, existing, settings))}
       {textInput('broker', 'Broker', 200)}
       {isAsset && (
         <details className="ledger-field-wide ledger-asset-details">
@@ -300,7 +326,7 @@ function TransactionImport({ workspace, refresh, notify, onClose }: Pick<PagePro
               <label className="ledger-field">
                 <span>Transaction CSV</span>
                 <input type="file" accept=".csv,text/csv" onChange={event => void loadFile(event.target.files?.[0])} disabled={busy} />
-                <small>Use comma-separated values, YYYY-MM-DD dates, and a decimal point in amounts.</small>
+                <small>Use comma-separated values, YYYY-MM-DD dates, and a decimal point in amounts. For GBP use pounds, and for GBX use pence. Enter execution FX in EUR per unit.</small>
               </label>
               {!!columns.length && (
                 <fieldset className="ledger-mapping">
@@ -483,7 +509,7 @@ export function Transactions({ data, workspace, refresh, notify }: PageProps) {
           </select>
           <select aria-label="Filter by currency" value={currencyFilter} onChange={event => setCurrencyFilter(event.target.value)}>
             <option value="">All currencies</option>
-            {CURRENCIES.map(currency => <option key={currency}>{currency}</option>)}
+            {QUOTE_CURRENCIES.map(currency => <option key={currency} value={currency}>{currency === 'GBX' ? 'GBX (British pence)' : currency}</option>)}
           </select>
           <select aria-label="Filter by broker" value={brokerFilter} onChange={event => setBrokerFilter(event.target.value)}>
             <option value="">All brokers</option>
@@ -573,7 +599,12 @@ export function Transactions({ data, workspace, refresh, notify }: PageProps) {
             void change(path, editor.id ? 'PUT' : 'POST', editor.id ? 'Transaction updated.' : 'Transaction added.', transactionPayload(editor.draft))
           }}>
             <div className="ledger-dialog-body">
-              <TransactionFields draft={editor.draft} setDraft={draft => setEditor({ ...editor, draft })} />
+              <TransactionFields
+                draft={editor.draft}
+                setDraft={draft => setEditor({ ...editor, draft })}
+                existing={transactions.find(transaction => transaction.id === editor.id)}
+                settings={settings}
+              />
               {error && <p className="ledger-error" role="alert">{error}</p>}
             </div>
             <div className="ledger-dialog-footer">

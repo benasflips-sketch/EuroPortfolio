@@ -4,21 +4,22 @@ The files in [examples/](../examples/) use fictional assets, prices, brokers and
 
 ## Transactions
 
-From Transactions, open the CSV import dialog, choose a file and map its columns to the ledger fields. Inspect the preview for validation errors and duplicates before committing the rows. The [example transaction CSV](../examples/transactions.csv) demonstrates native column names. Use ISO dates such as `2026-03-02`, a period for the decimal separator, and three-letter currency codes.
+From Transactions, open the CSV import dialog, choose a file and map its columns to the ledger fields. Inspect the preview for validation errors and duplicates before committing the rows. The [example transaction CSV](../examples/transactions.csv) demonstrates native column names. Use ISO dates such as `2026-03-02`, a period for the decimal separator, and supported currency codes such as USD, GBP or GBX.
 
 - Trades need a ticker or ISIN, quantity, unit price, and transaction currency. Include the ticker and exchange to match dated prices to a specific listing.
 - Deposits, withdrawals, fees and dividends use a positive amount in the original currency. Record dividend withholding and fees separately from gross income. Enter a split factor in the quantity column, such as 2 for a two-for-one split.
-- The execution FX rate means **EUR received for one unit of the transaction currency**. If your broker quotes 1.10 USD per EUR, enter the reciprocal, around `0.9090909091`.
-- Exported CSVs include the ledger fields and can be mapped back through the same importer.
+- The execution FX rate in the form or CSV `fx_rate` column means **EUR per one unit of the transaction currency**. If your broker quotes 1.10 USD per EUR, enter the reciprocal, around `0.9090909091`. With EUR as the reporting currency, Holdings shows the reciprocal quote. For other reporting currencies it shows the cross rate in trading units per reporting unit.
+- For a UK listing, enter the unit used by the source. A quoted price of 250 pence is `250` with `GBX`, or `2.50` with `GBP`. The specific code `GBp` is also accepted as pence. A manual GBX execution rate uses EUR per pence. For example, an execution rate of 1.20 EUR per GBP is 0.012 EUR per GBX.
+- Exported CSVs include any stored FX observation date and source. Reimporting an export maps those fields automatically. Existing CSV files retain their original rate convention and meaning.
 
 ## Manual prices and FX
 
-From Settings, enter a dated closing price or import the [example prices CSV](../examples/prices.csv). Match the ticker, exchange and listing currency used by your ledger. Upload the closing prices for each date needed for historical valuation. A benchmark uses its own ticker's uploaded price series.
+From Settings, enter a dated closing price or import the [example prices CSV](../examples/prices.csv). Match the ticker and exchange used by your ledger. For a UK listing, enter GBP or GBX as quoted by your price source. Upload the closing prices for each date needed for historical valuation. A benchmark uses its own ticker's uploaded price series.
 
-Enter a dated EUR-per-unit reference rate for any currency you use. When using the examples, enter the USD rates `0.9090909091` for `2026-03-02` and `0.8333333333` for `2026-03-31` to reproduce the conversion at those two dates.
+Enter a dated EUR-per-unit reference rate for any currency you use. For GBX, enter the GBP rate in Settings and the app derives the pence rate. When using the examples, enter the USD rates `0.9090909091` for `2026-03-02` and `0.8333333333` for `2026-03-31` to reproduce the conversion at those two dates.
 
-A refresh requests official ECB reference rates and caches them in SQLite. An unsuccessful refresh leaves available cached and manual rates in place. [ECB Data Portal](https://data.ecb.europa.eu/)
+A refresh requests official ECB reference rates and caches them in SQLite. A manual override takes precedence for the same date and currency. Rates are carried forward by up to seven calendar days when needed. To correct the rate already recorded for a transaction, enter the replacement execution FX in Transactions. Leaving the field blank while editing a transaction whose date and currency are unchanged preserves its saved rate. An unsuccessful refresh leaves available cached and manual rates in place. [ECB Data Portal](https://data.ecb.europa.eu/)
 
 ## Backup and restore
 
-Use Settings to download a JSON backup. To restore it, select the backup file in Settings and review the confirmation. Restore a backup to its original real or demo workspace. Restoring replaces that workspace’s transactions, prices, rates and preferences and starts a fresh undo history. Keep backups private and store them outside the repository.
+Use Settings to download a JSON backup. To restore it, select the backup file in Settings and review the confirmation. Restore a backup to its original real or demo workspace. Restoring replaces that workspace’s transactions, prices, rates and preferences and starts a fresh undo history. Backups and the current SQLite schema keep the same EUR-per-unit convention. New transactions can store the date and source of their saved execution rate. Backups without this optional information still restore. Upgrading keeps existing records and rates in place. Keep backups private and store them outside the repository.

@@ -10,7 +10,10 @@ function format(value: FormatValue, locale: string, options: Intl.NumberFormatOp
 }
 
 export function money(value: FormatValue, currency: string, locale = 'en-IE', digits?: number) {
-  return format(value, locale, { style: 'currency', currency, maximumFractionDigits: digits, minimumFractionDigits: digits })
+  return format(value, locale, {
+    style: 'currency', currency, currencyDisplay: currency === 'GBX' ? 'code' : undefined,
+    maximumFractionDigits: digits, minimumFractionDigits: digits,
+  })
 }
 
 export function number(value: FormatValue, locale = 'en-IE', digits = 4) {
@@ -29,7 +32,8 @@ export function signedClass(value: FormatValue) {
 
 export function signedMoney(value: FormatValue, currency: string, locale = 'en-IE', digits?: number) {
   return format(value, locale, {
-    style: 'currency', currency, signDisplay: 'exceptZero', maximumFractionDigits: digits, minimumFractionDigits: digits,
+    style: 'currency', currency, currencyDisplay: currency === 'GBX' ? 'code' : undefined,
+    signDisplay: 'exceptZero', maximumFractionDigits: digits, minimumFractionDigits: digits,
   })
 }
 

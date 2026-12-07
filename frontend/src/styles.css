@@ -25,6 +25,8 @@
   --warning: #855e26;
   --chart-primary: #4a715e;
   --chart-secondary: #87958d;
+  --pnl-fx: #617683;
+  --pnl-bar-negative: #ad706a;
   --shadow: 0 12px 30px #23332913;
   --sidebar-width: 210px;
 }
@@ -53,6 +55,8 @@
   --warning: #d4b481;
   --chart-primary: #a3c4ad;
   --chart-secondary: #879a8b;
+  --pnl-fx: #a7bbc6;
+  --pnl-bar-negative: #ca9189;
   --shadow: 0 12px 32px #090e0b48;
 }
 * { box-sizing: border-box; }
@@ -218,6 +222,17 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 .portfolio-breakdown dl > div + div { border-left: 1px solid var(--border); }
 .portfolio-breakdown dt { color: var(--faint); font-size: 11px; font-weight: 530; }
 .portfolio-breakdown dd { font-weight: 650; font-size: 15px; margin-top: 4px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pnl-freshness, .pnl-period { color: var(--muted); font-size: 11px; }
+.pnl-freshness { text-align: right; }
+.pnl-period { background: var(--surface); padding: 3px 7px; border-radius: 4px; font-weight: 600; }
+.pnl-charts { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(270px, 1fr); gap: 16px; }
+.pnl-chart { display: flex; flex-direction: column; min-width: 0; }
+.pnl-chart > .empty-state { flex: 1; min-height: 175px; }
+.pnl-plot { height: 224px; width: 100%; min-width: 0; }
+.pnl-fx-line { color: var(--pnl-fx); border-top-style: dashed; }
+.pnl-waterfall-values { display: flex; justify-content: space-around; flex-wrap: wrap; gap: 7px 10px; padding: 9px 10px 11px; margin-top: 7px; border-top: 1px solid var(--border); text-align: center; }
+.pnl-waterfall-values dt { color: var(--muted); font-size: 10px; }
+.pnl-waterfall-values dd { margin-top: 2px; font-size: 11px; font-variant-numeric: tabular-nums; font-weight: 600; }
 
 .valuation-alert, .error-banner { display: flex; align-items: center; gap: 10px; padding: 12px 15px; border: 1px solid var(--border); background: var(--panel); border-radius: 8px; }
 .valuation-alert > svg { color: var(--warning); flex: 0 0 18px; }
@@ -257,6 +272,9 @@ dialog.modal::backdrop { background: #141a16a0; }
 @media (max-width: 975px) and (min-width: 761px) {
   :root { --sidebar-width: 192px; }
   .metric { padding-inline: 13px; }
+}
+@media (max-width: 940px) {
+  .pnl-charts { grid-template-columns: minmax(0, 1fr); gap: 13px; }
 }
 @media (max-width: 760px) {
   .app-content { margin-left: 0; }

@@ -10,7 +10,9 @@ A fresh installation opens an empty real portfolio in the light theme. Use the f
 
 - Record buys, sells, dividends, deposits, withdrawals, trading fees and stock splits. Edit, duplicate, sort, filter or search transactions and undo or redo ledger changes.
 - Map and validate a broker CSV before import, detect duplicates, and export your ledger as CSV.
-- View positions, cost basis, cash balances, daily change, contributions and realized and unrealized gains across EUR, USD, GBP, CHF, JPY, SEK, NOK, CAD and AUD.
+- Track positions, cost basis, cash balances, daily change and contributions across EUR, USD, GBP, CHF, JPY, SEK, NOK, CAD and AUD. Enter UK trades and prices in pounds (GBP) or pence (GBX).
+- Review gross asset and currency P&L, realized and unrealized gains, and net P&L after fees. The dashboard charts historical price and currency effects and shows how those effects, dividends and fees add up to net portfolio P&L.
+- Use **Columns** in Holdings to show acquisition and current FX, local and reporting-currency returns, and P&L. Open a holding or expand its lot count to review purchase-level prices, exchange rates and valuations.
 - Review historical valuations, allocation, drawdown, dividends, time-weighted and money-weighted returns, and comparisons with a benchmark for which you supply prices.
 - Enter prices and FX rates manually and import prices in bulk. When the real portfolio needs currency conversion, the app checks for ECB rates in the background. You can also refresh rates from Settings. Saved prices and rates are available offline.
 - Switch between light and dark themes, change the reporting currency and display formats, choose FIFO or weighted-average accounting, and back up or restore your portfolio locally.
@@ -72,13 +74,13 @@ npm --prefix frontend run build
 | [examples/](examples/) | Fictional CSV files for trying the import workflows |
 | [.github/workflows/](.github/workflows/) | GitHub Actions for tests, lint, type checking and the production build |
 
-The accounting engine replays the ledger and prices through the valuation date. Original trade amounts and execution FX rates stay attached to ledger records. Calculations use Python Decimal and cross rates derived from EUR reference rates. The API sends monetary values as decimal strings and the browser rounds them for display. See the [complete calculation methodology](docs/methodology.md) and [input formats](docs/data.md).
+The accounting engine replays the ledger and prices through the valuation date. It preserves original trade amounts and stored execution FX rates and derives reporting-currency cross rates from EUR reference rates. The API sends Decimal results as strings and the browser rounds them for display. Existing SQLite databases, transaction CSVs and backups keep their original EUR-per-unit rate convention. Holdings displays the reciprocal quote in trading units per reporting unit. [Calculation methodology](docs/methodology.md) · [Data formats](docs/data.md)
 
 ## Privacy and limitations
 
 - EuroPortfolio runs as a single-user local service without mandatory accounts or telemetry. Keep it bound to loopback. The database, exported transactions and downloaded backups can contain private financial information.
 - Equity and ETF prices come from your entries or CSVs. The app can calculate historical performance only on dates with enough price and FX coverage. The 1D range uses daily closes, with no intraday feed.
-- The ECB supplies reference exchange rates for working days. These rates can differ from what a broker charged. Record the broker's execution rate when you have it.
+- The ECB supplies working-day reference rates that can differ from a broker’s execution rates. The app can carry an eligible rate forward for up to seven calendar days and shows when an FX rate was carried forward. Calculations that still need a historical or current rate appear unavailable until the data is supplied.
 - Benchmark comparisons use uploaded price data converted to the reporting currency. Benchmark results are labeled as price returns. Use a price series with a consistent treatment of distributions.
 - Asset geography and sector use your ledger metadata. ETF look-through and jurisdiction-specific tax reporting are outside the current feature set. Portfolio calculations are for recordkeeping and analysis.
 

@@ -1,10 +1,12 @@
-import { ArrowDown, ArrowUp, ChevronRight, Search, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Columns3, Search, X } from 'lucide-react'
+import { Fragment, useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import {
   Area, Bar, CartesianGrid, Cell, ComposedChart, Line, Pie, PieChart, ResponsiveContainer,
   Tooltip, XAxis, YAxis,
 } from 'recharts'
-import { CHART_COLORS, chartNumber, dateLabel, money, number, percent, signedClass } from './format'
+import { CHART_COLORS, chartNumber, dateLabel, money, number, percent, signedClass, signedMoney, signedPercent } from './format'
+import { HoldingFxRate, HoldingLots } from './HoldingLots'
 import type { PageProps } from './types'
 import './insights.css'
 
@@ -39,12 +41,57 @@ const tooltipStyle = {
   color: 'var(--text)',
 }
 
+const holdingColumns = {
+  value: 'Market value',
+  currency: 'Trading currency',
+  gross_cost: 'Acquisition cost (gross)',
+  local_return_pct: 'Local return',
+  asset_pnl: 'Asset P&L',
+  currency_pnl: 'Currency P&L',
+  net_pnl: 'Net trading P&L',
+  base_return_pct: 'Net base return',
+  acquisition_fx_rate: 'Acquisition FX rate',
+  current_fx_rate: 'Current FX rate',
+  quantity: 'Quantity',
+  average_price: 'Avg. acquisition price',
+  cost_basis: 'Cost basis incl. buy fees',
+  price: 'Last price',
+  realized: 'Realized P&L',
+  unrealized: 'Unrealized P&L',
+  total_return: 'Total return incl. dividends',
+  gross_return_pct: 'Gross base return',
+  fees: 'Trading fees',
+  weight: 'Weight',
+  sector: 'Sector',
+} as const
+
+type HoldingColumn = keyof typeof holdingColumns
+
+const columnOrder = Object.keys(holdingColumns) as HoldingColumn[]
+const defaultHoldingColumns: HoldingColumn[] = [
+  'value', 'currency', 'gross_cost', 'local_return_pct', 'asset_pnl', 'currency_pnl',
+  'net_pnl', 'base_return_pct', 'quantity', 'weight',
+]
+const holdingColumnsStorage = 'europortfolio-holdings-columns-v1'
+
+function storedHoldingColumns() {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(holdingColumnsStorage) ?? 'null')
+    if (Array.isArray(stored)) return columnOrder.filter(column => stored.includes(column))
+  } catch {
+    // The holdings table remains usable when browser storage is unavailable.
+  }
+  return defaultHoldingColumns
+}
+
 function formatters(data: Portfolio) {
   const { base_currency: base, number_locale: locale } = data.settings
   return {
     cash: (value: string | number | null) => money(value, base, locale),
+    profit: (value: string | number | null) => signedMoney(value, base, locale),
     quantity: (value: string | number | null) => number(value, locale, 8),
     ratio: (value: string | number | null) => percent(value, locale),
+    signedRatio: (value: string | number | null) => signedPercent(value, locale),
     date: (value: string) => dateLabel(value, data.settings),
     localMoney: (value: string | number | null, currency: string, digits?: number) =>
       money(value, currency, locale, digits),
@@ -147,9 +194,61 @@ function Statistic({ label, value, tone = '' }: { label: string; value: string; 
   )
 }
 
+function AcquisitionRate({ holding, settings }: { holding: Holding; settings: Portfolio['settings'] }) {
+  const lot = holding.lots.length === 1 ? holding.lots[0] : undefined
+  const hasLotRates = holding.lots.length > 0 && holding.lots.every(item => item.acquisition_fx_rate != null)
+  return (
+    <HoldingFxRate
+      value={holding.acquisition_fx_rate} currency={holding.currency} settings={settings}
+      date={lot?.acquisition_fx_date} source={lot?.acquisition_fx_source}
+      stale={Boolean(lot?.acquisition_fx_date && lot.acquisition_fx_date < lot.date)}
+      unavailable={hasLotRates ? 'Mixed trading currencies' : 'FX unavailable'}
+    />
+  )
+}
+
+function CurrentRate({ holding, settings }: { holding: Holding; settings: Portfolio['settings'] }) {
+  return (
+    <HoldingFxRate
+      value={holding.current_fx_rate} currency={holding.currency} settings={settings}
+      date={holding.current_fx_date} source={holding.current_fx_source} stale={holding.current_fx_stale}
+    />
+  )
+}
+
+function TradingBreakdown({ holding, profit }: { holding: Holding; profit: Format }) {
+  const rows = [
+    { label: 'Asset P&L', realized: holding.realized_asset_pnl, unrealized: holding.unrealized_asset_pnl, total: holding.asset_pnl },
+    { label: 'Currency P&L', realized: holding.realized_currency_pnl, unrealized: holding.unrealized_currency_pnl, total: holding.currency_pnl },
+    { label: 'Net trading P&L', realized: holding.realized, unrealized: holding.unrealized, total: holding.net_pnl },
+  ]
+  return (
+    <section className="insights-holding-section">
+      <SectionTitle title="Trading P&L" detail="Asset and currency P&L are shown before commissions. Net trading P&L includes them." />
+      <div className="table-scroll insights-dialog-table" tabIndex={0} role="region" aria-label="Trading P&L">
+        <table className="data-table insights-table">
+          <thead><tr>
+            <th scope="col">Component</th><th scope="col">Realized</th><th scope="col">Unrealized</th><th scope="col">Total</th>
+          </tr></thead>
+          <tbody>
+            {rows.map(({ label, realized, unrealized, total }) => (
+              <tr key={label}>
+                <th scope="row">{label}</th>
+                <td className={signedClass(realized)}>{profit(realized)}</td>
+                <td className={signedClass(unrealized)}>{profit(unrealized)}</td>
+                <td className={signedClass(total)}>{profit(total)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
 function HoldingDialog({ holding, data, close }: { holding: Holding; data: Portfolio; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const { cash, quantity, ratio, date, localMoney } = formatters(data)
+  const { cash, profit, quantity, ratio, signedRatio, date, localMoney } = formatters(data)
   const transactions = data.transactions.filter(transaction => (
     `${(transaction.ticker || transaction.isin || '').trim().toUpperCase()}@${(transaction.exchange || '').trim().toUpperCase()}`
       === holding.holding_key
@@ -181,18 +280,30 @@ function HoldingDialog({ holding, data, close }: { holding: Holding; data: Portf
         </header>
         <div className="insights-dialog-stats">
           <Statistic label="Market value" value={cash(holding.value)} />
-          <Statistic label="Remaining cost basis" value={cash(holding.cost_basis)} />
-          <Statistic label="Total return" value={cash(holding.total_return)} tone={signedClass(holding.total_return)} />
+          <Statistic label="Acquisition cost (gross)" value={cash(holding.gross_cost)} />
+          <Statistic label="Net trading P&L" value={profit(holding.net_pnl)} tone={signedClass(holding.net_pnl)} />
           <Statistic label="Portfolio weight" value={ratio(holding.weight)} />
         </div>
         <dl className="insights-holding-breakdown">
-          <div><dt>Realized P&L</dt><dd className={signedClass(holding.realized)}>{cash(holding.realized)}</dd></div>
-          <div><dt>Unrealized P&L</dt><dd className={signedClass(holding.unrealized)}>{cash(holding.unrealized)}</dd></div>
-          <div><dt>Asset price effect</dt><dd className={signedClass(holding.asset_effect)}>{cash(holding.asset_effect)}</dd></div>
-          <div><dt>Currency effect</dt><dd className={signedClass(holding.fx_effect)}>{cash(holding.fx_effect)}</dd></div>
+          <div><dt>Cost basis incl. buy fees</dt><dd>{cash(holding.cost_basis)}</dd></div>
+          <div><dt>Trading fees</dt><dd>{cash(holding.fees)}</dd></div>
+          <div><dt>Total return incl. dividends</dt><dd className={signedClass(holding.total_return)}>{profit(holding.total_return)}</dd></div>
           <div><dt>Quantity held</dt><dd>{quantity(holding.quantity)}</dd></div>
           <div><dt>Last quote date</dt><dd>{holding.price_date ? date(holding.price_date) : '—'}</dd></div>
+          {holding.lots.length > 0 && <>
+            <div><dt>Acquisition FX rate</dt><dd><AcquisitionRate holding={holding} settings={data.settings} /></dd></div>
+            <div><dt>Current FX rate</dt><dd><CurrentRate holding={holding} settings={data.settings} /></dd></div>
+            <div><dt>Local return (open lots)</dt><dd className={signedClass(holding.local_return_pct)}>{signedRatio(holding.local_return_pct)}</dd></div>
+            <div><dt>Net base return (open lots)</dt><dd className={signedClass(holding.base_return_pct)}>{signedRatio(holding.base_return_pct)}</dd></div>
+          </>}
         </dl>
+        <TradingBreakdown holding={holding} profit={profit} />
+        {holding.lots.length > 0 && (
+          <details className="insights-lot-disclosure">
+            <summary><ChevronRight size={15} aria-hidden="true" /> Acquisition lots <small>{holding.lots.length}</small></summary>
+            <HoldingLots holding={holding} settings={data.settings} />
+          </details>
+        )}
         <SectionTitle title="Transactions" detail={`${transactions.length} transaction${transactions.length === 1 ? '' : 's'}`} />
         {transactions.length ? (
           <div className="table-scroll insights-dialog-table" tabIndex={0} role="region" aria-label="Holding transactions">
@@ -222,10 +333,94 @@ function HoldingDialog({ holding, data, close }: { holding: Holding; data: Portf
   )
 }
 
+function ColumnPicker({
+  columns, onToggle, onReset,
+}: {
+  columns: HoldingColumn[]
+  onToggle: (column: HoldingColumn) => void
+  onReset: () => void
+}) {
+  return (
+    <details
+      className="insights-column-picker"
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+      }}
+      onKeyDown={event => {
+        if (event.key !== 'Escape') return
+        event.currentTarget.open = false
+        event.currentTarget.querySelector('summary')?.focus()
+      }}
+    >
+      <summary className="button"><Columns3 size={16} aria-hidden="true" /> Columns <ChevronDown size={13} aria-hidden="true" /></summary>
+      <div className="panel insights-column-menu">
+        <fieldset>
+          <legend className="sr-only">Visible holdings columns</legend>
+          {columnOrder.map(column => (
+            <label key={column}>
+              <input type="checkbox" checked={columns.includes(column)} onChange={() => onToggle(column)} />
+              {holdingColumns[column]}
+            </label>
+          ))}
+        </fieldset>
+        <button type="button" className="button" onClick={onReset}>Reset columns</button>
+      </div>
+    </details>
+  )
+}
+
+function holdingValues(
+  holding: Holding,
+  settings: Portfolio['settings'],
+  { cash, date, localMoney, profit, quantity, ratio, signedRatio }: ReturnType<typeof formatters>,
+): Record<HoldingColumn, ReactNode> {
+  const base = settings.base_currency
+  const positionValue = holding.value == null
+    ? <span className="insights-data-status">{holding.price == null ? 'Price unavailable' : 'FX unavailable'}</span>
+    : cash(holding.value)
+  return {
+    value: positionValue,
+    currency: holding.currency,
+    gross_cost: cash(holding.gross_cost),
+    local_return_pct: <span className={signedClass(holding.local_return_pct)}>{signedRatio(holding.local_return_pct)}</span>,
+    asset_pnl: <span className={signedClass(holding.asset_pnl)}>{profit(holding.asset_pnl)}</span>,
+    currency_pnl: <span className={signedClass(holding.currency_pnl)}>{profit(holding.currency_pnl)}</span>,
+    net_pnl: <span className={signedClass(holding.net_pnl)}>{profit(holding.net_pnl)}</span>,
+    base_return_pct: <span className={signedClass(holding.base_return_pct)}>{signedRatio(holding.base_return_pct)}</span>,
+    acquisition_fx_rate: <AcquisitionRate holding={holding} settings={settings} />,
+    current_fx_rate: <CurrentRate holding={holding} settings={settings} />,
+    quantity: quantity(holding.quantity),
+    average_price: holding.average_price === null
+      ? localMoney(holding.average_cost, base, 4)
+      : localMoney(holding.average_price, holding.currency, 4),
+    cost_basis: cash(holding.cost_basis),
+    price: (
+      <span title={holding.price_date ? `Quote dated ${date(holding.price_date)}` : undefined}>
+        {localMoney(holding.price, holding.currency, 4)}
+        {holding.price_stale && <small>Prior quote</small>}
+      </span>
+    ),
+    realized: <span className={signedClass(holding.realized)}>{profit(holding.realized)}</span>,
+    unrealized: <span className={signedClass(holding.unrealized)}>{profit(holding.unrealized)}</span>,
+    total_return: (
+      <span className={signedClass(holding.total_return)}>
+        {profit(holding.total_return)}<small>{signedRatio(holding.total_return_pct)}</small>
+      </span>
+    ),
+    gross_return_pct: <span className={signedClass(holding.gross_return_pct)}>{signedRatio(holding.gross_return_pct)}</span>,
+    fees: cash(holding.fees),
+    weight: ratio(holding.weight),
+    sector: holding.sector || '—',
+  }
+}
+
 export function Holdings({ data }: PageProps) {
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<{ key: 'name' | 'value' | 'weight'; ascending: boolean }>({ key: 'value', ascending: false })
   const [selected, setSelected] = useState(holdingFromLocation)
+  const [pickedColumns, setPickedColumns] = useState(storedHoldingColumns)
+  const [expanded, setExpanded] = useState<string[]>([])
+  const columns = columnOrder.filter(column => pickedColumns.includes(column))
   useEffect(() => {
     function syncSelection() {
       setSelected(holdingFromLocation())
@@ -233,7 +428,15 @@ export function Holdings({ data }: PageProps) {
     window.addEventListener('hashchange', syncSelection)
     return () => window.removeEventListener('hashchange', syncSelection)
   }, [])
-  const { cash, quantity, ratio, date, localMoney } = formatters(data)
+  useEffect(() => {
+    try {
+      localStorage.setItem(holdingColumnsStorage, JSON.stringify(pickedColumns))
+    } catch {
+      // Preferences can still be changed for the current page.
+    }
+  }, [pickedColumns])
+  const holdingFormat = formatters(data)
+  const { profit, quantity } = holdingFormat
   const search = query.trim().toLowerCase()
   const holdings = data.holdings.filter(holding => [
     holding.name, holding.ticker, holding.isin, holding.exchange, holding.sector, holding.currency,
@@ -250,9 +453,23 @@ export function Holdings({ data }: PageProps) {
     })
   const selectedHolding = data.holdings.find(holding => holding.holding_key === selected)
   const base = data.settings.base_currency
+  const hasMissingFx = holdings.some(holding => (
+    (holding.price != null && holding.current_fx_rate == null)
+    || holding.lots.some(lot => lot.acquisition_fx_rate == null || (lot.current_price != null && lot.current_fx_rate == null))
+  ))
 
   function toggleSort(key: typeof sort.key) {
     setSort(current => ({ key, ascending: current.key === key ? !current.ascending : key === 'name' }))
+  }
+
+  function toggleColumn(column: HoldingColumn) {
+    const removing = pickedColumns.includes(column)
+    setPickedColumns(removing ? pickedColumns.filter(item => item !== column) : [...pickedColumns, column])
+    if (removing && column === sort.key) setSort({ key: 'name', ascending: true })
+  }
+
+  function toggleLots(key: string) {
+    setExpanded(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])
   }
 
   function closeHolding() {
@@ -280,59 +497,79 @@ export function Holdings({ data }: PageProps) {
     <div className="insights-page">
       <header className="page-header">
         <div><h1>Holdings</h1><p>Open positions, acquisition costs and current valuations.</p></div>
+        <ColumnPicker columns={pickedColumns} onToggle={toggleColumn} onReset={() => setPickedColumns(defaultHoldingColumns)} />
       </header>
       <div className="insights-stats">
         <Statistic label="Open positions" value={quantity(data.holdings.length)} />
-        <Statistic label="Unrealized P&L" value={cash(data.summary.unrealized)} tone={signedClass(data.summary.unrealized)} />
-        <Statistic label="Realized P&L" value={cash(data.summary.realized)} tone={signedClass(data.summary.realized)} />
+        <Statistic label="Unrealized P&L" value={profit(data.summary.unrealized)} tone={signedClass(data.summary.unrealized)} />
+        <Statistic label="Realized P&L" value={profit(data.summary.realized)} tone={signedClass(data.summary.realized)} />
       </div>
-      <section className="panel insights-table-panel">
+      <section className="panel insights-table-panel insights-position-panel">
         <div className="insights-panel-heading">
-          <SectionTitle title="Open positions" detail={`Values and costs are reported in ${base}. Average prices use the quote currency when available.`} />
+          <SectionTitle title="Open positions" detail={`Values in ${base}. Trading P&L includes realized and unrealized gains and losses. Percentage returns apply to open lots.`} />
           <label className="insights-search">
             <Search size={16} aria-hidden="true" />
             <input className="field" placeholder="Search holdings" aria-label="Search holdings" value={query} onChange={event => setQuery(event.target.value)} />
           </label>
         </div>
+        {hasMissingFx && (
+          <div className="insights-data-note">
+            Some exchange rates are missing. Values and returns that require those rates stay blank.
+            <a href="#settings" className="text-button">Manage FX rates</a>
+          </div>
+        )}
         {holdings.length ? (
           <div className="table-scroll" tabIndex={0} role="region" aria-label="Open positions">
             <table className="data-table insights-table insights-holdings-table">
               <thead><tr>
                 {sortableHeader('name', 'Asset')}
-                {sortableHeader('value', 'Market value')}
-                <th scope="col">Quantity</th><th scope="col">Avg. acquisition price</th><th scope="col">Cost basis</th>
-                <th scope="col">Last price</th>
-                <th scope="col">Realized P&L</th><th scope="col">Unrealized P&L</th><th scope="col">Total return</th>
-                {sortableHeader('weight', 'Weight')}
-                <th scope="col">Currency</th><th scope="col">Sector</th>
+                {columns.map(column => (
+                  <Fragment key={column}>
+                    {column === 'value' || column === 'weight'
+                      ? sortableHeader(column, holdingColumns[column])
+                      : <th scope="col">{holdingColumns[column]}</th>}
+                  </Fragment>
+                ))}
               </tr></thead>
               <tbody>
-                {holdings.map(holding => (
-                  <tr key={holding.holding_key}>
-                    <td>
-                      <button type="button" className="insights-asset-button" onClick={() => setSelected(holding.holding_key)}>
-                        <span><strong>{holding.name || holding.ticker || holding.isin}</strong><small>{[holding.ticker || holding.isin, holding.exchange].filter(Boolean).join(' · ')}</small></span>
-                        <ChevronRight size={14} aria-hidden="true" />
-                      </button>
-                    </td>
-                    <td>{cash(holding.value)}</td>
-                    <td>{quantity(holding.quantity)}</td>
-                    <td>{holding.average_price === null
-                      ? localMoney(holding.average_cost, base, 4)
-                      : localMoney(holding.average_price, holding.currency, 4)}</td>
-                    <td>{cash(holding.cost_basis)}</td>
-                    <td title={holding.price_date ? `Quote dated ${date(holding.price_date)}` : undefined}>
-                      {localMoney(holding.price, holding.currency, 4)}
-                      {holding.price_stale && <small>Prior quote</small>}
-                    </td>
-                    <td className={signedClass(holding.realized)}>{cash(holding.realized)}</td>
-                    <td className={signedClass(holding.unrealized)}>{cash(holding.unrealized)}</td>
-                    <td className={signedClass(holding.total_return)}>
-                      {cash(holding.total_return)}<small>{ratio(holding.total_return_pct)}</small>
-                    </td>
-                    <td>{ratio(holding.weight)}</td><td>{holding.currency}</td><td>{holding.sector || '—'}</td>
-                  </tr>
-                ))}
+                {holdings.map(holding => {
+                  const cells = holdingValues(holding, data.settings, holdingFormat)
+                  const lotsOpen = expanded.includes(holding.holding_key)
+                  const lotsId = `holding-lots-${encodeURIComponent(holding.holding_key)}`
+                  const lotCount = holding.lots.length
+                  return (
+                    <Fragment key={holding.holding_key}>
+                      <tr>
+                        <td>
+                          <button type="button" className="insights-asset-button" onClick={() => setSelected(holding.holding_key)}>
+                            <span><strong>{holding.name || holding.ticker || holding.isin}</strong><small>{[holding.ticker || holding.isin, holding.exchange].filter(Boolean).join(' · ')}</small></span>
+                            <ChevronRight size={14} aria-hidden="true" />
+                          </button>
+                          {lotCount > 1 && (
+                            <button
+                              className="insights-lots-toggle" type="button" aria-expanded={lotsOpen} aria-controls={lotsId}
+                              onClick={() => toggleLots(holding.holding_key)}
+                            >
+                              <ChevronRight size={12} aria-hidden="true" /> {lotCount} lots
+                            </button>
+                          )}
+                        </td>
+                        {columns.map(column => <td key={column}>{cells[column]}</td>)}
+                      </tr>
+                      {lotCount > 1 && (
+                        <tr id={lotsId} className="insights-expanded-row" hidden={!lotsOpen}>
+                          <td colSpan={columns.length + 1}>
+                            {lotsOpen && (
+                              <div className="insights-row-lots">
+                                <HoldingLots holding={holding} settings={data.settings} />
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  )
+                })}
               </tbody>
             </table>
           </div>

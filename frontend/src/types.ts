@@ -1,7 +1,10 @@
 export const CURRENCIES = ['EUR', 'USD', 'GBP', 'CHF', 'JPY', 'SEK', 'NOK', 'CAD', 'AUD'] as const
 export type Currency = (typeof CURRENCIES)[number]
+export const QUOTE_CURRENCIES = [...CURRENCIES, 'GBX'] as const
+export type QuoteCurrency = (typeof QUOTE_CURRENCIES)[number]
 export type Workspace = 'real' | 'demo'
 export type DecimalValue = string | null
+export type ExecutionFxSource = 'execution' | 'manual' | 'ecb' | 'demo' | 'identity'
 export type TransactionType = 'buy' | 'sell' | 'dividend' | 'deposit' | 'withdrawal' | 'fee' | 'split'
 
 export interface Transaction {
@@ -15,13 +18,15 @@ export interface Transaction {
   asset_type: string
   sector: string
   country: string
-  currency: Currency
+  currency: QuoteCurrency
   quantity: DecimalValue
   price: DecimalValue
   amount: DecimalValue
   fee: DecimalValue
   tax: DecimalValue
   fx_rate: DecimalValue
+  fx_date?: string | null
+  fx_source?: ExecutionFxSource | null
   total_value: DecimalValue
   broker: string
   notes: string
@@ -32,7 +37,7 @@ export interface Price {
   ticker: string
   exchange: string
   date: string
-  currency: Currency
+  currency: QuoteCurrency
   price: string
   source: string
 }
@@ -55,6 +60,32 @@ export interface SettingsData {
   provider: 'manual' | 'ecb'
 }
 
+export interface AcquisitionLot {
+  id: string
+  date: string
+  quantity: string
+  currency: QuoteCurrency
+  purchase_price: DecimalValue
+  gross_cost: DecimalValue
+  acquisition_fx_rate: DecimalValue
+  acquisition_fx_date: string | null
+  acquisition_fx_source: string | null
+  current_price: DecimalValue
+  current_fx_rate: DecimalValue
+  current_fx_date: string | null
+  current_fx_source: string | null
+  current_fx_stale: boolean
+  value: DecimalValue
+  local_return_pct: DecimalValue
+  asset_pnl: DecimalValue
+  currency_pnl: DecimalValue
+  gross_pnl: DecimalValue
+  fees: DecimalValue
+  net_pnl: DecimalValue
+  gross_return_pct: DecimalValue
+  base_return_pct: DecimalValue
+}
+
 export interface Holding {
   holding_key: string
   ticker: string
@@ -64,7 +95,7 @@ export interface Holding {
   asset_type: string
   sector: string
   country: string
-  currency: Currency
+  currency: QuoteCurrency
   quantity: string
   average_price: DecimalValue
   average_cost: DecimalValue
@@ -82,6 +113,25 @@ export interface Holding {
   weight: DecimalValue
   asset_effect: DecimalValue
   fx_effect: DecimalValue
+  gross_cost: DecimalValue
+  acquisition_fx_rate: DecimalValue
+  current_fx_rate: DecimalValue
+  current_fx_date: string | null
+  current_fx_source: string | null
+  current_fx_stale: boolean
+  local_return_pct: DecimalValue
+  asset_pnl: DecimalValue
+  currency_pnl: DecimalValue
+  gross_pnl: DecimalValue
+  fees: DecimalValue
+  net_pnl: DecimalValue
+  gross_return_pct: DecimalValue
+  base_return_pct: DecimalValue
+  realized_asset_pnl: DecimalValue
+  realized_currency_pnl: DecimalValue
+  unrealized_asset_pnl: DecimalValue
+  unrealized_currency_pnl: DecimalValue
+  lots: AcquisitionLot[]
 }
 
 export interface HistoryPoint {
@@ -94,6 +144,8 @@ export interface HistoryPoint {
   benchmark: DecimalValue
   benchmark_portfolio: DecimalValue
   performance: DecimalValue
+  asset_pnl: DecimalValue
+  currency_pnl: DecimalValue
 }
 
 export interface AllocationItem {
@@ -107,7 +159,7 @@ export interface DividendEntry {
   date: string
   ticker: string
   name: string
-  currency: Currency
+  currency: QuoteCurrency
   status: 'confirmed' | 'estimated'
   gross: string
   tax: string
@@ -128,6 +180,18 @@ export interface DividendGroup {
   net: DecimalValue
 }
 
+export interface PortfolioPnL {
+  asset_pnl: DecimalValue
+  currency_pnl: DecimalValue
+  cash_fx_pnl: DecimalValue
+  realized_pnl: DecimalValue
+  unrealized_pnl: DecimalValue
+  gross_pnl: DecimalValue
+  fees: DecimalValue
+  dividends: DecimalValue
+  net_pnl: DecimalValue
+}
+
 export interface Portfolio {
   settings: SettingsData
   transactions: Transaction[]
@@ -146,6 +210,14 @@ export interface Portfolio {
     unrealized: DecimalValue
     dividends: DecimalValue
     cash: DecimalValue
+    cash_breakdown: {
+      currency: Currency
+      balance: DecimalValue
+      value: DecimalValue
+      fx_date: string | null
+      fx_stale: boolean
+      fx_source: string | null
+    }[]
     fx_effect: DecimalValue
     asset_effect: DecimalValue
     twr: DecimalValue
@@ -155,6 +227,7 @@ export interface Portfolio {
     missing: string[]
   }
   holdings: Holding[]
+  pnl: PortfolioPnL
   asset_performance: Holding[]
   history: HistoryPoint[]
   benchmark_start: string | null

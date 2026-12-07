@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { ArrowDownRight, ArrowRight, ArrowUpRight, ChartNoAxesCombined, CircleAlert, FlaskConical, Plus } from 'lucide-react'
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { chartNumber, dateLabel, money, percent, signedClass, signedMoney, signedPercent } from './format'
 import { historyTicks, PERIODS, selectHistory } from './history'
 import type { Period } from './history'
 import type { DecimalValue, PageProps } from './types'
+
+const PnLCharts = lazy(() => import('./PnLCharts'))
 
 function Metric({ label, value, detail, detailTone = '' }: {
   label: string
@@ -20,8 +22,10 @@ function Metric({ label, value, detail, detailTone = '' }: {
   </div>
 }
 
-function ValueChart({ data }: Pick<PageProps, 'data'>) {
-  const [period, setPeriod] = useState<Period>('6M')
+function ValueChart({ data, period, setPeriod }: Pick<PageProps, 'data'> & {
+  period: Period
+  setPeriod: (period: Period) => void
+}) {
   const { base_currency: currency, number_locale: locale } = data.settings
   const chartData = selectHistory(data.history, data.summary.as_of, period).map((point) => ({
     ...point, chartValue: chartNumber(point.value), chartContributions: chartNumber(point.net_contributions),
@@ -38,7 +42,7 @@ function ValueChart({ data }: Pick<PageProps, 'data'>) {
   return <section className="panel dashboard-chart">
     <div className="panel-heading chart-heading">
       <h2 className="panel-title">Portfolio value</h2>
-      <div className="period-control" role="group" aria-label="Portfolio chart time range">
+      <div className="period-control" role="group" aria-label="Portfolio chart time range" title="Applies to portfolio value and historical P&L">
         {PERIODS.map((item) => <button key={item} type="button" aria-pressed={period === item} onClick={() => setPeriod(item)}>{item}</button>)}
       </div>
     </div>
@@ -127,13 +131,20 @@ function Allocation({ data }: Pick<PageProps, 'data'>) {
 }
 
 export function Dashboard(props: PageProps) {
+  const [period, setPeriod] = useState<Period>('6M')
   const { data, workspace, setWorkspace } = props
-  const { summary, settings, holdings } = data
+  const { summary, settings, holdings, pnl } = data
   const { base_currency: currency, number_locale: locale } = settings
   const top = [...holdings].sort((a, b) => (chartNumber(b.value) ?? -Infinity) - (chartNumber(a.value) ?? -Infinity)).slice(0, 5)
   const signedValue = (value: DecimalValue) => signedMoney(value, currency, locale)
   const moneyValue = (value: DecimalValue) => money(value, currency, locale)
   const dailyPercent = chartNumber(summary.daily_change_pct)
+  const priorFxDate = [
+    ...holdings.filter((holding) => holding.current_fx_stale && holding.current_fx_rate !== null).map((holding) => holding.current_fx_date),
+    ...summary.cash_breakdown.filter((entry) => entry.fx_stale && entry.value !== null).map((entry) => entry.fx_date),
+  ]
+    .filter((date): date is string => date !== null)
+    .sort()[0]
 
   return <div className="dashboard">
     <section className="page-header dashboard-header">
@@ -148,7 +159,7 @@ export function Dashboard(props: PageProps) {
     <dl className="panel metric-grid">
       <Metric label="Total portfolio value" value={moneyValue(summary.value)} detail="Investments and cash" />
       <Metric label="Net contributions" value={moneyValue(summary.net_contributions)} detail="Deposits less withdrawals" />
-      <Metric label="Total return" value={signedValue(summary.total_return)} detailTone={signedClass(summary.total_return)}
+      <Metric label="Net P&L" value={signedValue(pnl.net_pnl)} detailTone={signedClass(pnl.net_pnl)}
         detail={chartNumber(summary.total_return_pct) === null ? 'Since inception' : `${signedPercent(summary.total_return_pct, locale)} all time`} />
       <Metric label="Daily change" value={signedValue(summary.daily_change)}
         detail={dailyPercent === null ? 'Previous valuation required' : signedPercent(summary.daily_change_pct, locale)}
@@ -159,7 +170,7 @@ export function Dashboard(props: PageProps) {
       <a href="#settings" className="text-button">Manage data <ArrowRight size={15} /></a>
     </div>}
     <div className="dashboard-charts">
-      <ValueChart data={data} />
+      <ValueChart data={data} period={period} setPeriod={setPeriod} />
       <Allocation data={data} />
     </div>
     <section className="panel dashboard-holdings">
@@ -183,16 +194,22 @@ export function Dashboard(props: PageProps) {
       </div> : <div className="empty-holdings muted"><span>No open positions</span><a href="#transactions?new=1" className="text-button"><Plus size={14} /> Record a buy</a></div>}
     </section>
     <section className="panel portfolio-breakdown">
-      <div className="panel-heading"><h2 className="panel-title">Return breakdown</h2></div>
+      <div className="panel-heading">
+        <div><h2 className="panel-title">Performance attribution</h2><p className="panel-subtitle">Price and FX gains before fees</p></div>
+        {priorFxDate && <span className="pnl-freshness">Oldest FX observation {dateLabel(priorFxDate, settings)}</span>}
+      </div>
       <dl>
         {([
-          ['Realized P&L', summary.realized, true], ['Unrealized P&L', summary.unrealized, true],
+          ['Asset P&L', pnl.asset_pnl, true], ['Currency P&L', pnl.currency_pnl, true],
+          ['Net realized P&L', pnl.realized_pnl, true], ['Net unrealized P&L', pnl.unrealized_pnl, true],
           ['Net dividends', summary.dividends, false], ['Cash balance', summary.cash, false],
-          ['Price effect', summary.asset_effect, true], ['Currency effect', summary.fx_effect, true],
         ] as const).map(([label, amount, signed]) => <div key={label}>
           <dt>{label}</dt><dd className={signed ? signedClass(amount) : ''}>{signed ? signedValue(amount) : moneyValue(amount)}</dd>
         </div>)}
       </dl>
     </section>
+    <Suspense fallback={<div className="panel empty-state" role="status">Loading P&amp;L charts…</div>}>
+      <PnLCharts data={data} period={period} />
+    </Suspense>
   </div>
 }

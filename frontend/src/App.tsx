@@ -109,10 +109,11 @@ export default function App() {
   const data = portfolio?.workspace === workspace ? portfolio.data : null
   const preference = data?.settings.theme ?? portfolio?.data.settings.theme ?? displayTheme
   const theme = preference === 'system' ? (mediaDark ? 'dark' : 'light') : preference
+  const needsForeignQuote = data?.prices.some((price) => price.currency !== 'EUR' && price.date <= data.summary.as_of)
   const firstFxDate = workspace === 'real' && data?.settings.provider === 'ecb'
     ? data.transactions.reduce<string | null>((earliest, transaction) => {
       if (transaction.status !== 'confirmed' || transaction.date > data.summary.as_of) return earliest
-      if (transaction.currency === 'EUR' && data.settings.base_currency === 'EUR') return earliest
+      if (transaction.currency === 'EUR' && data.settings.base_currency === 'EUR' && !needsForeignQuote) return earliest
       return earliest === null || transaction.date < earliest ? transaction.date : earliest
     }, null) : null
   const ecbScope = firstFxDate && data ? `${data.summary.as_of}/${firstFxDate}` : null
