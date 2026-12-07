@@ -1,5 +1,7 @@
 """API integration tests against an isolated SQLite file."""
 
+import json
+import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
@@ -97,6 +99,8 @@ def test_market_overrides_do_not_reprice_executed_trades(client):
     created = client.post("/api/transactions", json=buy)
     assert created.status_code == 201, created.text
     assert created.json()["fx_rate"] == fx["rate"]
+    assert created.json()["fx_source"] == "manual"
+    assert created.json()["fx_date"] == trade_day
     assert client.put("/api/rates", json={**fx, "rate": "0.7"}).is_success
     assert client.put(
         f"/api/transactions/{created.json()['id']}", json={**buy, "notes": "edited"},
@@ -114,6 +118,118 @@ def test_market_overrides_do_not_reprice_executed_trades(client):
     assert Decimal(holding["cost_basis"]).quantize(Decimal("0.01")) == Decimal("909.09")
     assert Decimal(holding["value"]).quantize(Decimal("0.01")) == Decimal("1000.00")
     assert Decimal(holding["unrealized"]).quantize(Decimal("0.01")) == Decimal("90.91")
+
+
+def test_gbx_alias_and_weekend_capture_use_original_pence_units(client):
+    observed_day = "2024-01-05"
+    trade = {
+        **BUY, "date": "2024-01-07", "currency": "GBp", "price": "1200.50",
+        "quantity": "10", "fee": "0",
+    }
+    assert client.put("/api/rates", json={
+        "date": observed_day, "currency": "gbp", "rate": "1.25000000000000000001",
+    }).is_success
+    assert client.put("/api/rates", json={
+        "date": observed_day, "currency": "GBX", "rate": "0.0125",
+    }).status_code == 422
+    assert client.put("/api/settings", json={"base_currency": "GBp"}).status_code == 422
+
+    created = client.post("/api/transactions", json=trade)
+    assert created.status_code == 201, created.text
+    record = created.json()
+    assert record["currency"] == "GBX"
+    assert record["price"] == "1200.50"
+    assert record["total_value"] == "-12005.00"
+    assert record["fx_rate"] == "0.0125000000000000000001"
+    assert (record["fx_date"], record["fx_source"]) == (observed_day, "manual")
+    purchase_in_pounds = client.post(
+        "/api/transactions", json=trade | {"currency": "GBP", "price": "12.005"},
+    ).json()
+    assert purchase_in_pounds["currency"] == "GBP"
+    assert purchase_in_pounds["fx_rate"] == "1.25000000000000000001"
+
+    imported = client.post("/api/prices/import", json={
+        "csv": "ticker,exchange,date,currency,price\nEXM,XAMS,2024-01-08,GBp,1250.10\n",
+    })
+    assert imported.json() == {"count": 1}
+    backup = client.get("/api/backup").json()
+    assert backup["prices"][0]["currency"] == "GBX"
+    assert backup["prices"][0]["price"] == "1250.10"
+    assert client.post("/api/restore", json=backup).is_success
+
+
+def test_only_dated_fx_is_captured_and_explicit_correction_is_undoable(client):
+    trade = {**BUY, "date": "2024-01-12", "currency": "USD"}
+    for observation in ("2024-01-04", "2024-01-13"):
+        assert client.put("/api/rates", json={
+            "date": observation, "currency": "USD", "rate": "0.9",
+        }).is_success
+    added = client.post("/api/transactions", json=trade).json()
+    tx_path = f"/api/transactions/{added['id']}"
+    assert added["fx_rate"] is None
+    assert added["fx_date"] is None
+    assert added["fx_source"] is None
+    assert client.put("/api/rates", json={
+        "date": "2024-01-09", "currency": "USD", "rate": "0.91",
+    }).is_success
+    edited = client.put(tx_path, json=trade | {"notes": "Late reference remains provisional"})
+    assert edited.json()["fx_rate"] is None
+    manual = client.put(tx_path, json=trade | {"fx_rate": "0.91"})
+    assert manual.json()["fx_rate"] == "0.91"
+    assert (manual.json()["fx_date"], manual.json()["fx_source"]) == (trade["date"], "execution")
+    assert client.post("/api/transactions/undo").is_success
+    assert client.get("/api/backup").json()["transactions"][0]["fx_rate"] is None
+    assert client.post("/api/transactions/redo").is_success
+    stored = client.get("/api/backup").json()["transactions"][0]
+    assert (stored["fx_rate"], stored["fx_source"]) == ("0.91", "execution")
+
+
+def test_existing_sqlite_record_loads_without_rewriting_original_fx(tmp_path):
+    path = tmp_path / "ledger.sqlite3"
+    trade = BUY | {"currency": "USD", "fx_rate": "0.901000"}
+    with TestClient(create_app(path), base_url=API) as session:
+        assert session.post("/api/transactions", json=trade).is_success
+        before = session.get("/api/backup").json()
+    legacy = before["transactions"][0]
+    legacy.pop("fx_date")
+    legacy.pop("fx_source")
+    original_json = json.dumps(legacy)
+    with sqlite3.connect(path) as connection:
+        connection.execute("UPDATE ledger SET payload = ? WHERE id = ?", (original_json, legacy["id"]))
+
+    with TestClient(create_app(path), base_url=API) as session:
+        restored = portfolio(session)["transactions"][0]
+        assert restored["fx_rate"] == "0.901000"
+        assert restored["fx_date"] is None and restored["fx_source"] is None
+        assert session.get("/api/backup").json()["transactions"] == [legacy]
+        assert session.post("/api/restore", json=before).is_success
+
+
+def test_reimporting_export_preserves_equally_priced_lots_and_fx_provenance(client):
+    trade = BUY | {"currency": "USD", "fx_rate": "0.900"}
+    for source in (trade, trade, trade | {"fx_rate": "0.905"}):
+        assert client.post("/api/transactions", json=source).is_success
+    csv = client.get("/api/transactions/csv").text
+    supplied_mapping = {
+        field: field for field in ("date", "type", "ticker", "quantity", "price", "currency", "fx_rate")
+    }
+
+    # Exporting and restoring duplicate acquisitions must preserve their count,
+    # including two equal fills and a third fill with a distinct execution FX.
+    for _ in range(3):
+        assert client.post("/api/transactions/undo").is_success
+    preview = client.post("/api/transactions/import/preview", json={
+        "csv": csv, "mapping": supplied_mapping,
+    }).json()
+    assert preview["valid_count"] == 3
+    assert all(row["transaction"]["fx_source"] == "execution" for row in preview["rows"])
+    imported = client.post("/api/transactions/import", json={"csv": csv}).json()
+    assert imported["valid_count"] == 3
+    rows = client.get("/api/backup").json()["transactions"]
+    assert [row["fx_rate"] for row in rows] == ["0.900", "0.900", "0.905"]
+    repeated = client.post("/api/transactions/import/preview", json={"csv": csv}).json()
+    assert repeated["valid_count"] == 0
+    assert all(row["duplicate"] for row in repeated["rows"])
 
 
 def test_csv_preview_mapping_duplicate_detection_and_batch_undo(client):

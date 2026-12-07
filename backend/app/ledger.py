@@ -10,7 +10,10 @@ from sqlalchemy.orm import Session
 from . import database
 from .database import Book, ExchangeRate, HistoryEntry, LedgerRow
 from .engine import validate_ledger
-from .schemas import Settings, Transaction, TransactionInput
+from .schemas import HISTORICAL_FX_MAX_AGE_DAYS, Settings, Transaction, TransactionInput
+
+HistoricalRates = dict[tuple[str, str], dict]
+FX_FIELDS = ("fx_rate", "fx_date", "fx_source")
 
 
 class LedgerConflict(ValueError):
@@ -45,39 +48,69 @@ def display_transaction(payload: dict) -> dict:
             "dividend": amount - tax - fee,
             "split": Decimal(0),
         }[kind]
-    return payload | {"total_value": format(total, "f")}
+    return {
+        "fx_date": None, "fx_source": None, **payload, "total_value": format(total, "f"),
+    }
 
 
-def historical_rates(session: Session, workspace: str) -> dict[tuple[str, str], str]:
+def historical_rates(session: Session, workspace: str) -> HistoricalRates:
     order = {"manual": 2, "demo": 1, "ecb": 0}
     records = sorted(session.scalars(select(ExchangeRate.payload).where(
         ExchangeRate.workspace == workspace
     )), key=lambda record: order[record["source"]])
-    return {(record["currency"], record["date"]): record["rate"] for record in records}
+    return {(record["currency"], record["date"]): record for record in records}
 
 
-def with_execution_rate(payload: dict, rates: dict[tuple[str, str], str]) -> dict:
-    if payload["fx_rate"] is not None or payload["type"] == "split":
+def capture_execution_rate(payload: dict, rates: HistoricalRates) -> dict:
+    if payload["type"] == "split":
         return payload
-    if payload["currency"] == "EUR":
-        return payload | {"fx_rate": "1"}
     day = date.fromisoformat(payload["date"])
-    for back in range(8):
-        if day.toordinal() <= back:
-            break
-        rate = rates.get((payload["currency"], (day - timedelta(days=back)).isoformat()))
-        if rate is not None:
-            return payload | {"fx_rate": rate}
+    if payload["currency"] == "EUR":
+        return payload | {"fx_rate": "1", "fx_date": payload["date"], "fx_source": "identity"}
+    if payload["fx_rate"] is not None:
+        return payload | {"fx_date": payload["date"], "fx_source": "execution"}
+    if payload["status"] == "estimated":
+        return payload
+    pence = payload["currency"] == "GBX"
+    quote_currency = "GBP" if pence else payload["currency"]
+    for back in range(HISTORICAL_FX_MAX_AGE_DAYS + 1):
+        used_day = (day - timedelta(days=back)).isoformat()
+        quote = rates.get((quote_currency, used_day))
+        if quote is not None:
+            rate = quote["rate"]
+            if pence:
+                # Shifting the decimal exponent preserves the entire manual observation.
+                with localcontext() as context:
+                    context.prec = 32
+                    rate = format(Decimal(rate).scaleb(-2), "f")
+            return payload | {"fx_rate": rate, "fx_date": used_day, "fx_source": quote["source"]}
     return payload
 
 
 def transaction_payload(
     values: TransactionInput, *, tx_id: str | None = None,
-    rates: dict[tuple[str, str], str] | None = None,
+    rates: HistoricalRates | None = None, previous: dict | None = None,
 ) -> dict:
     payload = values.model_dump(mode="json", exclude={"id"})
     record = Transaction(id=tx_id or uuid4().hex, **payload).model_dump(mode="json")
-    return with_execution_rate(record, rates or {})
+    if isinstance(values, Transaction):
+        # A re-imported snapshot can have legacy, absent provenance intentionally.
+        return record
+    if previous is not None and _unchanged_fx(values, previous):
+        record = {key: value for key, value in record.items() if key not in FX_FIELDS}
+        return record | {key: previous[key] for key in FX_FIELDS if key in previous}
+    return capture_execution_rate(record, rates or {})
+
+
+def _unchanged_fx(values: TransactionInput, previous: dict) -> bool:
+    if values.date.isoformat() != previous["date"] or values.currency != previous["currency"]:
+        return False
+    prior_rate = previous.get("fx_rate")
+    if values.fx_rate is not None:
+        return prior_rate is not None and values.fx_rate == Decimal(prior_rate)
+    if prior_rate is not None:
+        return True
+    return values.status == previous["status"] and values.type == previous["type"]
 
 
 def next_change(session: Session, workspace: str, cursor: int) -> bool:

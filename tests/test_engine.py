@@ -238,3 +238,198 @@ def test_fifo_uses_each_original_exchange_rate_across_partial_lot_disposal():
     assert position["unrealized"] == D("2.85")
     assert position["asset_effect"] + position["fx_effect"] == position["total_return"]
     assert summary["asset_effect"] + summary["fx_effect"] == summary["total_return"]
+
+
+def test_reference_lot_reports_gross_price_fx_and_returns_separately():
+    purchase_fx = "0.95238095238095238095"
+    lots = [
+        event("deposit", currency="USD", amount="100", fx_rate=purchase_fx),
+        event("buy", currency="USD", quantity="1", price="100", fx_rate=purchase_fx,
+              fx_date="2026-03-02", fx_source="execution", id="reference-lot"),
+    ]
+    result = report(lots, [quote("2026-03-03", 110, "USD")], [
+        rate("2026-03-02", purchase_fx),
+        rate("2026-03-03", "0.86956521739130434783", source="ecb"),
+    ])
+    position = result["holdings"][0]
+    lot = position["lots"][0]
+    assert lot["id"] == "reference-lot"
+    assert lot["date"] == lot["acquisition_fx_date"] == date(2026, 3, 2)
+    assert lot["acquisition_fx_source"] == "execution"
+    assert lot["current_fx_date"] == date(2026, 3, 3)
+    assert lot["current_fx_source"] == "ecb"
+    expected_amounts = {
+        "gross_cost": "95.24", "value": "95.65", "asset_pnl": "9.52", "currency_pnl": "-9.11",
+        "gross_pnl": "0.41", "net_pnl": "0.41", "acquisition_fx_rate": "1.05", "current_fx_rate": "1.15",
+    }
+    for field, expected in expected_amounts.items():
+        assert lot[field].quantize(D("0.01")) == position[field].quantize(D("0.01")) == D(expected)
+    assert lot["gross_return_pct"].quantize(D("0.0001")) == D("0.0043")
+    assert lot["base_return_pct"].quantize(D("0.0001")) == D("0.0043")
+    assert lot["local_return_pct"] == D("0.10")
+    assert lot["asset_pnl"] + lot["currency_pnl"] == lot["gross_pnl"] == lot["value"] - lot["gross_cost"]
+    assert result["pnl"]["asset_pnl"] == result["history"][-1]["asset_pnl"] == lot["asset_pnl"]
+    assert result["pnl"]["currency_pnl"] == result["history"][-1]["currency_pnl"] == lot["currency_pnl"]
+
+
+@pytest.mark.parametrize(
+    "local, price, old_rate, current_rate, asset, currency",
+    [
+        ("USD", "110", "0.8", "0.7", "8", "-11"),
+        ("USD", "90", "0.8", "0.9", "-8", "9"),
+        ("USD", "100", "0.8", "0.9", "0", "10"),
+        ("USD", "120", "0.8", "0.8", "16", "0"),
+        ("EUR", "120", "1", "1", "20", "0"),
+    ],
+)
+def test_attribution_distinguishes_price_and_fx_for_either_direction(local, price, old_rate, current_rate, asset, currency):
+    rows = [
+        event("deposit", currency=local, amount="100", fx_rate=old_rate),
+        event("buy", currency=local, quantity="1", price="100", fx_rate=old_rate),
+    ]
+    value = report(rows, [quote("2026-03-03", price, local)], [rate("2026-03-03", current_rate, local)])
+    lot = value["holdings"][0]["lots"][0]
+    assert lot["asset_pnl"] == D(asset)
+    assert lot["currency_pnl"] == D(currency)
+    assert lot["gross_pnl"] == D(asset) + D(currency) == value["pnl"]["net_pnl"]
+    if local == "EUR":
+        assert lot["current_fx_source"] == "identity"
+        assert lot["acquisition_fx_rate"] == lot["current_fx_rate"] == D(1)
+
+
+def test_fifo_attribution_separates_commissions_dividends_and_cash_valuation():
+    rows = [
+        event("deposit", currency="USD", amount="400", fx_rate="0.80"),
+        event("buy", currency="USD", quantity="2", price="100", fee="4", fx_rate="0.80", id="old"),
+        event("buy", "2026-03-03", currency="USD", quantity="1", price="120", fee="2", fx_rate="0.90", id="new"),
+        event("sell", "2026-03-04", currency="USD", quantity="1.5", price="130", fee="3", fx_rate="0.85"),
+        event("dividend", "2026-03-04", currency="USD", amount="10", tax="1", fee="1", fx_rate="0.90"),
+        event("dividend", "2026-03-04", currency="USD", amount="100", status="estimated", fx_rate="0.90"),
+        event("fee", "2026-03-04", amount="1.2"),
+        event("deposit", "2026-03-04", amount="20"),
+        event("withdrawal", "2026-03-04", amount="9"),
+    ]
+    prices = [
+        quote("2026-03-02", 100, "USD"), quote("2026-03-03", 120, "USD"), quote("2026-03-04", 140, "USD"),
+    ]
+    rates = [rate("2026-03-02", "0.8"), rate("2026-03-03", "0.9"), rate("2026-03-04", "0.95")]
+    value = report(rows, prices, rates, day="2026-03-04")
+    position = value["holdings"][0]
+    pnl = value["pnl"]
+    assert [lot["id"] for lot in position["lots"]] == ["old", "new"]
+    assert [lot["quantity"] for lot in position["lots"]] == [D("0.5"), D(1)]
+    assert [lot["gross_cost"] for lot in position["lots"]] == [D(40), D(108)]
+    assert [lot["fees"] for lot in position["lots"]] == [D("0.8"), D("1.8")]
+    assert position["realized_asset_pnl"] == D(36)
+    assert position["realized_currency_pnl"] == D("9.75")
+    assert position["unrealized_asset_pnl"] == D(34)
+    assert position["unrealized_currency_pnl"] == D("17.5")
+    assert position["realized"] == pnl["realized_pnl"] == D("40.8")
+    assert position["unrealized"] == pnl["unrealized_pnl"] == D("48.9")
+    assert position["gross_pnl"] == D("97.25")
+    assert position["fees"] == D("7.55")
+    assert position["net_pnl"] == D("89.70")
+    assert position["asset_pnl"] == pnl["asset_pnl"] == D(70)
+    assert pnl["currency_pnl"] == position["currency_pnl"] + pnl["cash_fx_pnl"]
+    assert pnl["dividends"] == D("8.1")
+    assert pnl["fees"] == D("9.65")
+    assert value["dividends"]["net"] == D("7.2")
+    assert pnl["asset_pnl"] + pnl["currency_pnl"] == pnl["gross_pnl"]
+    assert pnl["gross_pnl"] + pnl["dividends"] - pnl["fees"] == pnl["net_pnl"]
+    assert pnl["net_pnl"] == value["summary"]["value"] - value["summary"]["net_contributions"]
+    assert value["summary"]["net_contributions"] == D(331)
+
+
+def test_weighted_average_preserves_each_lot_and_commission_after_split_and_sale():
+    rows = [
+        event("buy", currency="USD", quantity="1", price="100", fee="2", fx_rate="0.8", id="a"),
+        event("buy", currency="USD", quantity="3", price="110", fee="6", fx_rate="0.9", id="b"),
+        event("split", "2026-03-03", currency="USD", quantity="2"),
+        event("sell", "2026-03-04", currency="USD", quantity="2", price="60", fee="2", fx_rate="0.85"),
+    ]
+    value = report(rows, [quote("2026-03-04", 60, "USD")], [rate("2026-03-04", "0.85")],
+                   day="2026-03-04", cost_basis="average")
+    position = value["holdings"][0]
+    first, second = position["lots"]
+    assert (first["id"], first["purchase_price"], first["quantity"], first["gross_cost"], first["fees"]) == (
+        "a", D(50), D("1.5"), D(60), D("1.2"),
+    )
+    assert (second["id"], second["purchase_price"], second["quantity"], second["gross_cost"], second["fees"]) == (
+        "b", D(55), D("4.5"), D("222.75"), D("4.05"),
+    )
+    assert position["gross_cost"] == first["gross_cost"] + second["gross_cost"]
+    assert position["unrealized_asset_pnl"] == first["asset_pnl"] + second["asset_pnl"]
+    assert position["unrealized_currency_pnl"] == first["currency_pnl"] + second["currency_pnl"]
+    assert position["net_pnl"] == position["realized"] + position["unrealized"]
+
+
+def test_pence_and_pounds_keep_distinct_units_and_share_economic_exposure():
+    rows = [
+        event("deposit", currency="GBP", amount="100", fx_rate="0.9"),
+        event("buy", currency="GBX", quantity="1", price="5000"),
+    ]
+    prices = [quote("2026-03-03", 55, "GBP")]
+    rates = [rate("2026-03-02", "0.9", "GBP"), rate("2026-03-03", "0.95", "GBP")]
+    value = report(rows, prices, rates)
+    position = value["holdings"][0]
+    lot = position["lots"][0]
+    assert position["currency"] == "GBP"
+    assert lot["currency"] == "GBX"
+    assert lot["purchase_price"] == D(5000)
+    assert lot["current_price"] == D(5500)
+    assert lot["gross_cost"] == D(45)
+    assert lot["value"] == D("52.25")
+    assert lot["asset_pnl"] == D("4.5")
+    assert lot["currency_pnl"] == D("2.75")
+    assert [entry["name"] for entry in value["allocation"]["currency"]] == ["GBP"]
+    assert value["summary"]["cash_breakdown"][0]["balance"] == D(50)
+    assert value["pnl"]["cash_fx_pnl"] == D("2.5")
+    assert value["pnl"]["currency_pnl"] == D("5.25")
+
+    as_gbp = report(rows, [quote("2026-03-03", 5500, "GBX")], base_currency="GBP")
+    position = as_gbp["holdings"][0]
+    assert position["gross_cost"] == D(50)
+    assert position["value"] == D(55)
+    assert position["current_fx_rate"] == D(100)
+    assert position["current_fx_source"] == "unit_conversion"
+    assert position["asset_pnl"] == D(5)
+    assert position["currency_pnl"] == D(0)
+
+
+def test_weekend_cross_rate_uses_oldest_observation_and_never_uses_expired_fx():
+    rows = [event("buy", "2026-03-05", currency="USD", quantity="1", price="100")]
+    spot = [quote("2026-03-06", 120, "USD"), quote("2026-03-16", 130, "USD")]
+    rates = [
+        rate("2026-03-05", "0.8", "USD", source="ecb"),
+        rate("2026-03-05", "1", "CHF", source="ecb"),
+        rate("2026-03-06", "1.1", "CHF", source="manual"),
+    ]
+    value = report(rows, spot, rates, day="2026-03-08", base_currency="CHF")
+    lot = value["holdings"][0]["lots"][0]
+    assert lot["current_fx_date"] == date(2026, 3, 5)
+    assert lot["current_fx_source"] == "ecb"
+    assert lot["current_fx_stale"] is True
+    assert lot["current_fx_rate"] == D("1.375")
+    expired = report(rows, spot, rates, day="2026-03-16", base_currency="CHF")
+    position = expired["holdings"][0]
+    assert position["gross_cost"] == D(80)
+    assert position["asset_pnl"] == D(24)
+    assert position["current_fx_rate"] is None
+    assert position["currency_pnl"] is None
+    assert position["base_return_pct"] is None
+    assert expired["pnl"]["net_pnl"] is None
+    assert "USD/CHF exchange rate" in expired["summary"]["missing"]
+
+
+def test_missing_historical_fx_does_not_inherit_the_current_rate():
+    rows = [event("buy", currency="USD", quantity="1", price="100")]
+    value = report(rows, [quote("2026-03-03", 110, "USD")], [rate("2026-03-03", "0.9")])
+    lot = value["holdings"][0]["lots"][0]
+    assert lot["value"] == D(99)
+    assert lot["local_return_pct"] == D("0.1")
+    assert lot["acquisition_fx_rate"] is None
+    assert lot["gross_cost"] is None
+    assert lot["asset_pnl"] is None
+    assert lot["currency_pnl"] is None
+    assert lot["base_return_pct"] is None
+    assert "EXM acquisition exchange rate" in value["summary"]["missing"]

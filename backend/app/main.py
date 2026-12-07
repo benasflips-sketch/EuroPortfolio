@@ -208,13 +208,9 @@ def create_app(
             row = session.get(LedgerRow, (workspace, tx_id))
             if row is None:
                 raise HTTPException(404, "Transaction not found.")
-            if (
-                values.fx_rate is None and values.date.isoformat() == row.payload["date"]
-                and values.currency == row.payload["currency"] and row.payload["fx_rate"] is not None
-            ):
-                values = values.model_copy(update={"fx_rate": Decimal(row.payload["fx_rate"])})
             payload = transaction_payload(
                 values, tx_id=tx_id, rates=historical_rates(session, workspace),
+                previous=row.payload,
             )
             if row.payload != payload:
                 apply_change(

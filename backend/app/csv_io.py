@@ -1,16 +1,18 @@
 """CSV mapping, validation, duplicate checks, and safe export."""
 
 import csv
+from collections import Counter
 from decimal import Decimal
 from io import StringIO
 
 from pydantic import ValidationError
 
 from .engine import validate_ledger
-from .ledger import display_transaction, transaction_payload
-from .schemas import MappedCsv, Price, TransactionInput
+from .ledger import HistoricalRates, display_transaction, transaction_payload
+from .schemas import MappedCsv, Price, Transaction, TransactionInput
 
-TRANSACTION_FIELDS = tuple(TransactionInput.model_fields)
+TRANSACTION_FIELDS = tuple(field for field in Transaction.model_fields if field != "id")
+PROVENANCE_FIELDS = frozenset({"fx_date", "fx_source"})
 NUMBER_FIELDS = frozenset({"quantity", "price", "amount", "fee", "tax", "fx_rate"})
 DUPLICATE_FIELDS = (
     "date", "type", "ticker", "exchange", "isin", "currency", "quantity",
@@ -52,19 +54,65 @@ def _field_errors(error: ValidationError) -> list[str]:
     ]
 
 
-def _fingerprint(payload: dict) -> tuple:
-    return tuple(
-        Decimal(payload[field]) if field in NUMBER_FIELDS and payload[field] is not None
-        else payload[field]
-        for field in DUPLICATE_FIELDS
+def _fingerprint(payload: dict, fields: tuple[str, ...]) -> tuple:
+    parts = []
+    for field in fields:
+        value = payload.get(field)
+        parts.append(Decimal(value) if field in NUMBER_FIELDS and value is not None else value)
+    return tuple(parts)
+
+
+def _select_transactions(
+    candidates: list[tuple[dict, dict, bool]], existing: list[dict],
+    *, exported: bool, validate_subsets: bool = False,
+) -> list[dict]:
+    archive_counts = Counter(_fingerprint(record, TRANSACTION_FIELDS) for record in existing)
+    economic_keys = {_fingerprint(record, DUPLICATE_FIELDS) for record in existing}
+    rated_keys = {_fingerprint(record, (*DUPLICATE_FIELDS, "fx_rate")) for record in existing}
+    selected_rows = set()
+    working = existing.copy()
+    # A same-day trade retains file order. Earlier buys can fund later sales
+    # even when a broker lists newest trades first.
+    ordered = (
+        sorted(candidates, key=lambda candidate: candidate[1]["date"])
+        if validate_subsets else candidates
     )
+    for row, payload, explicit_fx in ordered:
+        economic = _fingerprint(payload, DUPLICATE_FIELDS)
+        rated = _fingerprint(payload, (*DUPLICATE_FIELDS, "fx_rate"))
+        if exported:
+            snapshot = _fingerprint(payload, TRANSACTION_FIELDS)
+            row["duplicate"] = archive_counts[snapshot] > 0
+            if row["duplicate"]:
+                archive_counts[snapshot] -= 1
+        elif explicit_fx:
+            row["duplicate"] = rated in rated_keys
+        else:
+            row["duplicate"] = economic in economic_keys
+        if row["duplicate"]:
+            continue
+        if validate_subsets:
+            try:
+                validate_ledger([*working, payload])
+            except ValueError as error:
+                row["errors"] = [str(error)]
+                continue
+        selected_rows.add(row["row"])
+        working.append(payload)
+        economic_keys.add(economic)
+        rated_keys.add(rated)
+    return [payload for row, payload, _ in candidates if row["row"] in selected_rows]
 
 
 def parse_transactions(
-    data: MappedCsv, existing: list[dict], rates: dict[tuple[str, str], str],
+    data: MappedCsv, existing: list[dict], rates: HistoricalRates,
 ) -> tuple[dict, list[dict]]:
     header, records = csv_rows(data.csv, MAX_TRANSACTION_ROWS)
-    mapping = data.mapping or {field: field for field in TRANSACTION_FIELDS if field in header}
+    exported = EXPORT_MARKER in header
+    mapping = dict(data.mapping) or {field: field for field in TRANSACTION_FIELDS if field in header}
+    if exported:
+        for field in PROVENANCE_FIELDS.intersection(header):
+            mapping.setdefault(field, field)
     unknown = set(mapping) - set(TRANSACTION_FIELDS)
     if unknown:
         raise ValueError(f"Unknown transaction field: {min(unknown)}.")
@@ -78,7 +126,6 @@ def parse_transactions(
 
     rows = []
     candidates = []
-    exported = EXPORT_MARKER in header
     for number, values in records:
         row = {"row": number, "transaction": None, "errors": [], "duplicate": False}
         rows.append(row)
@@ -90,46 +137,21 @@ def parse_transactions(
                     value = value[1:]
                 fields[field] = value
         try:
-            payload = transaction_payload(TransactionInput.model_validate(fields), rates=rates)
+            if exported or PROVENANCE_FIELDS & fields.keys():
+                values = Transaction(id="csv", **fields)
+            else:
+                values = TransactionInput.model_validate(fields)
+            payload = transaction_payload(values, rates=rates)
             row["transaction"] = display_transaction(payload)
-            candidates.append((row, payload))
+            candidates.append((row, payload, "fx_rate" in fields))
         except ValidationError as error:
             row["errors"] = _field_errors(error)
 
-    existing_fingerprints = {_fingerprint(payload) for payload in existing}
-    seen = existing_fingerprints.copy()
-    eligible = []
-    for row, payload in candidates:
-        fingerprint = _fingerprint(payload)
-        if fingerprint in seen:
-            row["duplicate"] = True
-        else:
-            eligible.append((row, payload))
-            seen.add(fingerprint)
-
-    accepted = [payload for _, payload in eligible]
+    accepted = _select_transactions(candidates, existing, exported=exported)
     try:
         validate_ledger(existing + accepted)
     except ValueError:
-        # Validate chronologically so a buy can fund a sale even if the CSV is
-        # sorted newest first. Same-day records retain their file order.
-        accepted_rows = set()
-        working = existing.copy()
-        seen = existing_fingerprints.copy()
-        for row, payload in sorted(candidates, key=lambda pair: pair[1]["date"]):
-            fingerprint = _fingerprint(payload)
-            row["duplicate"] = fingerprint in seen
-            if row["duplicate"]:
-                continue
-            try:
-                validate_ledger([*working, payload])
-            except ValueError as error:
-                row["errors"] = [str(error)]
-            else:
-                accepted_rows.add(row["row"])
-                working.append(payload)
-                seen.add(fingerprint)
-        accepted = [payload for row, payload in candidates if row["row"] in accepted_rows]
+        accepted = _select_transactions(candidates, existing, exported=exported, validate_subsets=True)
 
     return {"rows": rows, "valid_count": len(accepted)}, accepted
 
@@ -156,8 +178,10 @@ def export_transactions(records: list[dict]) -> str:
     for payload in records:
         safe = {}
         for field in TRANSACTION_FIELDS:
-            value = payload[field]
-            if field not in NUMBER_FIELDS and value.startswith((*UNSAFE_PREFIXES, "'")):
+            value = payload.get(field)
+            if isinstance(value, str) and field not in NUMBER_FIELDS and value.startswith(
+                (*UNSAFE_PREFIXES, "'"),
+            ):
                 value = "'" + value
             safe[field] = value
         writer.writerow(safe)

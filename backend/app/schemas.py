@@ -4,13 +4,34 @@ from datetime import date as CalendarDate
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
-Currency = Literal["EUR", "USD", "GBP", "CHF", "JPY", "SEK", "NOK", "CAD", "AUD"]
+
+def _currency_code(value):
+    if not isinstance(value, str):
+        return value
+    code = value.strip()
+    # Some broker files use GBp for pence. Preserve that distinction before uppercasing.
+    return "GBX" if code == "GBp" else code.upper()
+
+
+IsoCurrency = Literal["EUR", "USD", "GBP", "CHF", "JPY", "SEK", "NOK", "CAD", "AUD"]
+Currency = Annotated[IsoCurrency, BeforeValidator(_currency_code)]
+QuoteCurrency = Annotated[Literal[IsoCurrency, "GBX"], BeforeValidator(_currency_code)]
 CURRENCIES = ("EUR", "USD", "GBP", "CHF", "JPY", "SEK", "NOK", "CAD", "AUD")
 Workspace = Literal["real", "demo"]
 TransactionType = Literal["buy", "sell", "dividend", "deposit", "withdrawal", "fee", "split"]
+ExecutionFxSource = Literal["execution", "manual", "ecb", "demo", "identity"]
+HISTORICAL_FX_MAX_AGE_DAYS = 7
 PositiveDecimal = Annotated[Decimal, Field(gt=0, max_digits=30, decimal_places=20)]
+ExecutionRate = Annotated[Decimal, Field(gt=0, max_digits=32, decimal_places=22)]
 NonnegativeDecimal = Annotated[Decimal, Field(ge=0, max_digits=30, decimal_places=20)]
 Symbol = Annotated[str, Field(max_length=32)]
 Code = Annotated[str, Field(max_length=32)]
@@ -34,18 +55,18 @@ class TransactionInput(Record):
     asset_type: ShortText = ""
     sector: ShortText = ""
     country: ShortText = ""
-    currency: Currency = "EUR"
+    currency: QuoteCurrency = "EUR"
     quantity: NonnegativeDecimal = Decimal(0)
     price: NonnegativeDecimal = Decimal(0)
     amount: NonnegativeDecimal = Decimal(0)
     fee: NonnegativeDecimal = Decimal(0)
     tax: NonnegativeDecimal = Decimal(0)
-    fx_rate: PositiveDecimal | None = None
+    fx_rate: ExecutionRate | None = None
     broker: ShortText = ""
     notes: Annotated[str, Field(max_length=2_000)] = ""
     status: Literal["confirmed", "estimated"] = "confirmed"
 
-    @field_validator("ticker", "isin", "exchange", "currency", mode="before")
+    @field_validator("ticker", "isin", "exchange", mode="before")
     @classmethod
     def uppercase_codes(cls, value):
         return value.strip().upper() if isinstance(value, str) else value
@@ -85,17 +106,34 @@ class TransactionCreate(TransactionInput):
 
 class Transaction(TransactionInput):
     id: Identifier
+    fx_date: RecordDate | None = None
+    fx_source: ExecutionFxSource | None = None
+
+    @model_validator(mode="after")
+    def validate_fx_provenance(self):
+        if self.fx_date is None and self.fx_source is None:
+            return self
+        if self.fx_rate is None or self.fx_date is None or self.fx_source is None:
+            raise ValueError("Exchange-rate provenance requires a rate, date, and source.")
+        age = (self.date - self.fx_date).days
+        if not 0 <= age <= HISTORICAL_FX_MAX_AGE_DAYS:
+            raise ValueError("The historical FX observation is outside the seven-day lookback.")
+        if self.fx_source in {"execution", "identity"} and age:
+            raise ValueError("An execution or identity rate must use the transaction date.")
+        if self.fx_source == "identity" and self.currency != "EUR":
+            raise ValueError("Only EUR transactions can store an identity EUR rate.")
+        return self
 
 
 class Price(Record):
     ticker: Symbol = Field(min_length=1)
     exchange: Code = ""
     date: RecordDate
-    currency: Currency
+    currency: QuoteCurrency
     price: NonnegativeDecimal
     source: Literal["manual", "demo"] = "manual"
 
-    @field_validator("ticker", "exchange", "currency", mode="before")
+    @field_validator("ticker", "exchange", mode="before")
     @classmethod
     def uppercase_codes(cls, value):
         return value.strip().upper() if isinstance(value, str) else value
@@ -106,11 +144,6 @@ class Rate(Record):
     currency: Currency
     rate: PositiveDecimal
     source: Literal["manual", "ecb", "demo"] = "manual"
-
-    @field_validator("currency", mode="before")
-    @classmethod
-    def uppercase_currency(cls, value):
-        return value.strip().upper() if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def validate_eur_rate(self):
@@ -129,7 +162,7 @@ class Settings(Record):
     date_format: Literal["locale", "iso"] = "locale"
     provider: Literal["manual", "ecb"] = "ecb"
 
-    @field_validator("base_currency", "benchmark_ticker", "benchmark_exchange", mode="before")
+    @field_validator("benchmark_ticker", "benchmark_exchange", mode="before")
     @classmethod
     def uppercase_codes(cls, value):
         return value.strip().upper() if isinstance(value, str) else value
