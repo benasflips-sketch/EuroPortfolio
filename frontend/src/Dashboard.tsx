@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useId, useState } from 'react'
 import { ArrowDownRight, ArrowRight, ArrowUpRight, ChartNoAxesCombined, CircleAlert, FlaskConical, Plus } from 'lucide-react'
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { chartNumber, dateLabel, money, percent, signedClass, signedMoney, signedPercent } from './format'
@@ -14,11 +14,10 @@ function Metric({ label, value, detail, detailTone = '' }: {
   detail: string
   detailTone?: string
 }) {
-  const Change = detailTone === 'positive' ? ArrowUpRight : detailTone === 'negative' ? ArrowDownRight : null
   return <div className="metric">
     <dt>{label}</dt>
     <dd className="metric-value">{value}</dd>
-    <dd className={`metric-note ${detailTone}`}>{Change && <Change size={14} />}{detail}</dd>
+    <dd className={`metric-note ${detailTone}`}>{detail}</dd>
   </div>
 }
 
@@ -40,7 +39,11 @@ function ValueChart({ data, period, setPeriod }: Pick<PageProps, 'data'> & {
   period: Period
   setPeriod: (period: Period) => void
 }) {
+  const fillId = useId()
   const { base_currency: currency, number_locale: locale } = data.settings
+  const { summary } = data
+  const dailyTone = signedClass(summary.daily_change)
+  const DailyArrow = dailyTone === 'positive' ? ArrowUpRight : dailyTone === 'negative' ? ArrowDownRight : null
   const chartData = selectHistory(data.history, data.summary.as_of, period).map((point) => ({
     ...point, chartValue: chartNumber(point.value), chartContributions: chartNumber(point.net_contributions),
   }))
@@ -53,9 +56,20 @@ function ValueChart({ data, period, setPeriod }: Pick<PageProps, 'data'> & {
   })
   const axisMoney = new Intl.NumberFormat(locale, { notation: 'compact', style: 'currency', currency, maximumFractionDigits: 1 })
 
-  return <section className="panel dashboard-chart">
+  return <section className="dashboard-chart" aria-label="Portfolio value">
     <div className="panel-heading chart-heading">
-      <h2 className="panel-title">Portfolio value</h2>
+      <div className="portfolio-balance">
+        <h2 className="panel-title">Total portfolio value</h2>
+        <p className="balance-value">{money(summary.value, currency, locale)}</p>
+        <div className="balance-change">
+          <span>Daily change</span>
+          {summary.daily_change === null ? <span>Previous valuation required</span> : <strong className={dailyTone}>
+            {DailyArrow && <DailyArrow size={14} aria-hidden="true" />}
+            {signedMoney(summary.daily_change, currency, locale)}
+            {summary.daily_change_pct !== null && <span>({signedPercent(summary.daily_change_pct, locale)})</span>}
+          </strong>}
+        </div>
+      </div>
       <div className="period-control" role="group" aria-label="Portfolio chart time range" title="Applies to portfolio value and historical P&L">
         {PERIODS.map((item) => <button key={item} type="button" aria-pressed={period === item} onClick={() => setPeriod(item)}>{item}</button>)}
       </div>
@@ -64,6 +78,12 @@ function ValueChart({ data, period, setPeriod }: Pick<PageProps, 'data'> & {
       ? <div className="value-plot" role="figure" aria-label={`Portfolio valuation for ${period}`}>
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={chartData} margin={{ left: 0, right: 22, top: 16, bottom: 4 }}>
+            <defs>
+              <linearGradient id={fillId} x1="0" x2="0" y1="0" y2="1">
+                <stop offset="0%" stopColor="var(--chart-primary)" stopOpacity={0.17} />
+                <stop offset="100%" stopColor="var(--chart-primary)" stopOpacity={0.015} />
+              </linearGradient>
+            </defs>
             <CartesianGrid vertical={false} stroke="var(--border)" />
             <YAxis width={67} tickLine={false} axisLine={false} tick={{ fill: 'var(--muted)', fontSize: 11 }}
               tickFormatter={(value: number) => axisMoney.format(value)} tickMargin={11} domain={['auto', 'auto']} />
@@ -82,7 +102,7 @@ function ValueChart({ data, period, setPeriod }: Pick<PageProps, 'data'> & {
                 </div>
               }} />
             <Area type="linear" dataKey="chartValue" stroke="var(--chart-primary)" strokeWidth={2}
-              fill="var(--chart-primary)" fillOpacity={0.06} connectNulls={false} isAnimationActive={false}
+              fill={`url(#${fillId})`} fillOpacity={1} connectNulls={false} isAnimationActive={false}
               dot={values.length === 1 ? { r: 4, fill: 'var(--chart-primary)' } : false}
               activeDot={{ r: 4, fill: 'var(--chart-primary)', stroke: 'var(--panel)', strokeWidth: 2 }} />
             <Line type="linear" dataKey="chartContributions" stroke="var(--chart-secondary)" strokeWidth={1.4}
@@ -152,7 +172,6 @@ export function Dashboard(props: PageProps) {
   const top = [...holdings].sort((a, b) => (chartNumber(b.value) ?? -Infinity) - (chartNumber(a.value) ?? -Infinity)).slice(0, 5)
   const signedValue = (value: DecimalValue) => signedMoney(value, currency, locale)
   const moneyValue = (value: DecimalValue) => money(value, currency, locale)
-  const dailyPercent = chartNumber(summary.daily_change_pct)
   const priorFxDate = [
     ...holdings.filter((holding) => holding.current_fx_stale && holding.current_fx_rate !== null).map((holding) => holding.current_fx_date),
     ...summary.cash_breakdown.filter((entry) => entry.fx_stale && entry.value !== null).map((entry) => entry.fx_date),
@@ -167,57 +186,58 @@ export function Dashboard(props: PageProps) {
         <p>Valuation as of {dateLabel(summary.as_of, settings)}</p>
       </div>
       <div className="dashboard-actions">
-        {workspace === 'real' && <button className="button demo-entry" type="button" onClick={() => setWorkspace('demo')}>
+        {workspace === 'real' && <button className="text-button demo-entry" type="button" onClick={() => setWorkspace('demo')}>
           <FlaskConical size={15} strokeWidth={1.7} /> Explore demo
         </button>}
-        <a href="#transactions?new=stock" className="button"><Plus size={15} /> Add stock</a>
+        <a href="#transactions?new=stock" className="button primary"><Plus size={16} /> Add stock</a>
       </div>
     </section>
-    <dl className="panel metric-grid dashboard-metrics">
-      <Metric label="Total portfolio value" value={moneyValue(summary.value)} detail="Investments and cash" />
-      <Metric label="Net contributions" value={moneyValue(summary.net_contributions)} detail="Deposits less withdrawals" />
-      <Metric label="Net P&L" value={signedValue(pnl.net_pnl_before_fx)} detailTone={signedClass(pnl.net_pnl_before_fx)}
-        detail={chartNumber(pnl.net_pnl_before_fx_pct) === null ? 'Since inception' : `${signedPercent(pnl.net_pnl_before_fx_pct, locale)} all time`} />
-      <Metric label="After FX P&L" value={signedValue(pnl.net_pnl)} detailTone={signedClass(pnl.net_pnl)}
-        detail={chartNumber(summary.total_return_pct) === null ? 'Since inception' : `${signedPercent(summary.total_return_pct, locale)} all time`} />
-      <Metric label="Daily change" value={signedValue(summary.daily_change)}
-        detail={dailyPercent === null ? 'Previous valuation required' : signedPercent(summary.daily_change_pct, locale)}
-        detailTone={signedClass(summary.daily_change)} />
-    </dl>
     {summary.missing.length > 0 && <div className="valuation-alert" role="status">
       <CircleAlert size={18} /><div><strong>Valuation data is incomplete</strong><p>{summary.missing.slice(0, 3).join(' · ')}{summary.missing.length > 3 && ` · +${summary.missing.length - 3} more`}</p></div>
       <a href="#settings" className="text-button">Manage data <ArrowRight size={15} /></a>
     </div>}
-    <div className="dashboard-charts">
+    <div className="panel dashboard-overview">
       <ValueChart data={data} period={period} setPeriod={setPeriod} />
+      <section className="portfolio-summary" aria-labelledby="portfolio-summary-title">
+        <h2 className="panel-title" id="portfolio-summary-title">Portfolio summary</h2>
+        <dl>
+          <Metric label="Net contributions" value={moneyValue(summary.net_contributions)} detail="Deposits less withdrawals" />
+          <Metric label="Net P&L" value={signedValue(pnl.net_pnl_before_fx)} detailTone={signedClass(pnl.net_pnl_before_fx)}
+            detail={chartNumber(pnl.net_pnl_before_fx_pct) === null ? 'Since inception' : `${signedPercent(pnl.net_pnl_before_fx_pct, locale)} all time`} />
+          <Metric label="After FX P&L" value={signedValue(pnl.net_pnl)} detailTone={signedClass(pnl.net_pnl)}
+            detail={chartNumber(summary.total_return_pct) === null ? 'Since inception' : `${signedPercent(summary.total_return_pct, locale)} all time`} />
+        </dl>
+      </section>
+    </div>
+    <div className="dashboard-positions">
+      <section className="panel dashboard-holdings">
+        <div className="panel-heading">
+          <h2 className="panel-title">Top holdings</h2>
+          <a href="#holdings" className="text-button">View holdings <ArrowRight size={14} /></a>
+        </div>
+        {top.length > 0 ? <div className="table-scroll">
+          <table className="data-table holdings-overview-table">
+            <thead><tr>
+              <th>Asset</th><th className="overview-price">Market price</th><th>Market value</th>
+              <th scope="col" title="Unrealized gain or loss at the purchase exchange rates, including buy fees">P&amp;L</th>
+              <th scope="col" title="Unrealized gain or loss including currency movements and buy fees">After FX P&amp;L</th>
+              <th className="overview-weight">Weight</th>
+            </tr></thead>
+            <tbody>{top.map((row) => <tr key={row.holding_key}>
+              <td><a href={`#holdings?asset=${encodeURIComponent(row.holding_key)}`} className="asset-identity">
+                <span className="asset-avatar">{row.ticker.slice(0, 2)}</span>
+                <span><strong>{row.ticker}</strong><small>{row.name || row.exchange}</small></span>
+              </a></td>
+              <td className="overview-price">{money(row.price, row.currency, locale)}</td><td>{moneyValue(row.value)}</td>
+              <HoldingPnl amount={row.unrealized_pnl_before_fx} rate={row.unrealized_return_before_fx_pct} currency={currency} locale={locale} />
+              <HoldingPnl amount={row.unrealized} rate={row.base_return_pct} currency={currency} locale={locale} />
+              <td className="overview-weight">{percent(row.weight, locale, 1)}</td>
+            </tr>)}</tbody>
+          </table>
+        </div> : <div className="empty-holdings muted"><span>No open positions</span></div>}
+      </section>
       <Allocation data={data} />
     </div>
-    <section className="panel dashboard-holdings">
-      <div className="panel-heading">
-        <h2 className="panel-title">Top holdings</h2>
-        <a href="#holdings" className="text-button">View holdings <ArrowRight size={14} /></a>
-      </div>
-      {top.length > 0 ? <div className="table-scroll">
-        <table className="data-table holdings-overview-table">
-          <thead><tr>
-            <th>Asset</th><th className="overview-price">Market price</th><th>Market value</th>
-            <th scope="col" title="Unrealized gain or loss at the purchase exchange rates, including buy fees">P&amp;L</th>
-            <th scope="col" title="Unrealized gain or loss including currency movements and buy fees">After FX P&amp;L</th>
-            <th className="overview-weight">Weight</th>
-          </tr></thead>
-          <tbody>{top.map((row) => <tr key={row.holding_key}>
-            <td><a href={`#holdings?asset=${encodeURIComponent(row.holding_key)}`} className="asset-identity">
-              <span className="asset-avatar">{row.ticker.slice(0, 2)}</span>
-              <span><strong>{row.ticker}</strong><small>{row.name || row.exchange}</small></span>
-            </a></td>
-            <td className="overview-price">{money(row.price, row.currency, locale)}</td><td>{moneyValue(row.value)}</td>
-            <HoldingPnl amount={row.unrealized_pnl_before_fx} rate={row.unrealized_return_before_fx_pct} currency={currency} locale={locale} />
-            <HoldingPnl amount={row.unrealized} rate={row.base_return_pct} currency={currency} locale={locale} />
-            <td className="overview-weight">{percent(row.weight, locale, 1)}</td>
-          </tr>)}</tbody>
-        </table>
-      </div> : <div className="empty-holdings muted"><span>No open positions</span></div>}
-    </section>
     <section className="panel portfolio-breakdown">
       <div className="panel-heading">
         <div><h2 className="panel-title">Performance attribution</h2><p className="panel-subtitle">Price and FX gains before fees</p></div>

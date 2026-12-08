@@ -244,10 +244,9 @@
 .ledger-empty-icon,
 .ledger-settings-icon {
   align-items: center;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  color: var(--muted);
+  background: var(--accent-soft);
+  border-radius: var(--control-radius);
+  color: var(--accent);
   display: inline-flex;
   flex: none;
   justify-content: center;
@@ -257,8 +256,8 @@
 .ledger-dialog {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 14px;
-  box-shadow: 0 18px 60px rgb(0 0 0 / 28%);
+  border-radius: var(--panel-radius);
+  box-shadow: var(--shadow);
   color: var(--text);
   inset: 0;
   margin: auto;
@@ -279,7 +278,7 @@
 }
 
 .ledger-dialog::backdrop {
-  background: rgb(21 22 21 / 48%);
+  background: var(--backdrop);
 }
 
 .ledger-dialog-header {

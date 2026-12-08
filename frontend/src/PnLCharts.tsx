@@ -101,7 +101,7 @@ function PnLWaterfall({ data }: { data: Portfolio }) {
                   return <div className="chart-tooltip"><strong>{step.detail}</strong><div>{signedMoney(step.amount, currency, locale)}</div></div>
                 }} />
               <Bar dataKey="bounds" maxBarSize={18} radius={2} isAnimationActive={false}>
-                {steps.map((step) => <Cell key={step.id} fill={step.id === 'after_fx' ? 'var(--control-solid)'
+                {steps.map((step) => <Cell key={step.id} fill={step.id === 'after_fx' ? 'var(--accent)'
                   : step.total ? 'var(--pnl-fx)'
                     : step.change < 0 ? 'var(--pnl-bar-negative)' : 'var(--chart-primary)'} />)}
               </Bar>

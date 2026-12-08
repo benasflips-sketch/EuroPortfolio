@@ -250,7 +250,7 @@ export default function App() {
               onClick={() => void savePreference({ theme: theme === 'dark' ? 'light' : 'dark' })}>
               {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
             </button>
-            {page.id !== 'transactions' && <button className="button primary topbar-add" type="button" onClick={addTransaction} disabled={!data}>
+            {page.id !== 'transactions' && <button className="button topbar-add" type="button" onClick={addTransaction} disabled={!data}>
               <Plus size={17} /><span>Add transaction</span>
             </button>}
           </div>

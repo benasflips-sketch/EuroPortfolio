@@ -438,8 +438,7 @@
   padding: 3px;
   flex-wrap: wrap;
   gap: 2px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--control-radius);
   background: var(--surface);
 }
 
@@ -450,8 +449,8 @@
 .insights-segment > button {
   min-height: 26px;
   padding: 4px 9px;
-  border: 1px solid transparent;
-  border-radius: 5px;
+  border: 0;
+  border-radius: 7px;
   background: transparent;
   color: var(--muted);
   font-size: 0.75rem;
@@ -460,9 +459,9 @@
 }
 
 .insights-segment > button[aria-pressed='true'] {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--panel);
+  box-shadow: var(--segment-shadow);
+  color: var(--accent);
 }
 
 .insights-segment > button[aria-pressed='false']:hover {
@@ -530,7 +529,7 @@
   margin: auto;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--panel-radius);
   background: var(--panel);
   color: var(--text);
   box-shadow: var(--shadow);
@@ -538,7 +537,7 @@
 }
 
 .insights-dialog::backdrop {
-  background: rgb(18 18 18 / 42%);
+  background: var(--backdrop);
 }
 
 .insights-dialog-content {

@@ -1,6 +1,6 @@
 import type { SettingsData } from './types'
 
-export const CHART_COLORS = ['#4e7562', '#81988a', '#a5b2a7', '#647477', '#aca393', '#bdc8be', '#7d806e']
+export const CHART_COLORS = ['var(--chart-primary)', 'var(--pnl-fx)', '#548d80', '#b08b65', '#8e9db5', '#648895', '#b985a0']
 
 type FormatValue = string | number | null | undefined
 
