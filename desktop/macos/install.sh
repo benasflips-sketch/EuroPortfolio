@@ -16,7 +16,7 @@ if [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 12 ]; then
 fi
 
 kit=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-if [ ! -f "$kit/payload/frontend/dist/index.html" ]; then
+if [ ! -f "$kit/payload/frontend/dist/index.html" ] || [ ! -f "$kit/AppIcon.icns" ]; then
     printf '%s\n' 'Extract the complete EuroPortfolio developer kit ZIP before installing.' >&2
     exit 1
 fi
@@ -48,6 +48,7 @@ app="$stage/EuroPortfolio.app"
 resources="$app/Contents/Resources"
 mkdir -p "$app/Contents/MacOS" "$resources"
 cp "$kit/Info.plist" "$app/Contents/Info.plist"
+cp "$kit/AppIcon.icns" "$resources/AppIcon.icns"
 cp -R "$kit/payload" "$resources/app"
 
 printf '%s\n' 'Preparing the bundled Python environment…'

@@ -17,7 +17,7 @@ def kit_files() -> list[tuple[Path, Path]]:
 
     files = [
         (KIT / name, Path(name))
-        for name in ("README.md", "Info.plist", "EuroPortfolio.swift", "install.sh")
+        for name in ("README.md", "Info.plist", "AppIcon.icns", "EuroPortfolio.swift", "install.sh")
     ]
     files.append((PROJECT / "LICENSE", Path("LICENSE")))
     files.append((KIT / "server.py", Path("payload/server.py")))
