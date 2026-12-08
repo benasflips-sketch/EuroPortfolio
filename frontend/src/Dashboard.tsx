@@ -180,14 +180,25 @@ export function Dashboard(props: PageProps) {
       </div>
       {top.length > 0 ? <div className="table-scroll">
         <table className="data-table holdings-overview-table">
-          <thead><tr><th>Asset</th><th className="overview-price">Market price</th><th>Market value</th><th><span className="overview-return-label">Unrealized </span>P&amp;L</th><th className="overview-weight">Weight</th></tr></thead>
+          <thead><tr>
+            <th>Asset</th><th className="overview-price">Market price</th><th>Market value</th>
+            <th scope="col" title="Unrealized gain or loss in the reporting currency, including buy fees">
+              True P&amp;L<small className="overview-pnl-detail">After FX · {currency}</small>
+            </th>
+            <th className="overview-weight">Weight</th>
+          </tr></thead>
           <tbody>{top.map((row) => <tr key={row.holding_key}>
             <td><a href={`#holdings?asset=${encodeURIComponent(row.holding_key)}`} className="asset-identity">
               <span className="asset-avatar">{row.ticker.slice(0, 2)}</span>
               <span><strong>{row.ticker}</strong><small>{row.name || row.exchange}</small></span>
             </a></td>
             <td className="overview-price">{money(row.price, row.currency, locale)}</td><td>{moneyValue(row.value)}</td>
-            <td className={signedClass(row.unrealized)}>{signedValue(row.unrealized)}</td>
+            <td className={signedClass(row.unrealized)}>
+              {row.unrealized === null
+                ? <span aria-label="Price or exchange rate unavailable" title="Price or exchange rate unavailable">—</span>
+                : signedValue(row.unrealized)}
+              {row.base_return_pct !== null && <small className="overview-pnl-detail">{signedPercent(row.base_return_pct, locale)}</small>}
+            </td>
             <td className="overview-weight">{percent(row.weight, locale, 1)}</td>
           </tr>)}</tbody>
         </table>

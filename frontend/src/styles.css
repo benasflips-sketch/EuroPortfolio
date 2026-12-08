@@ -210,6 +210,7 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 .data-table :is(th, td):last-child { padding-right: 19px; }
 .holdings-overview-table { min-width: 550px; }
 .holdings-overview-table :is(th, td):not(:first-child) { text-align: right; }
+.overview-pnl-detail { display: block; font-size: 11px; font-weight: 500; margin-top: 2px; }
 .asset-identity { display: inline-flex; align-items: center; gap: 9px; }
 .asset-identity:hover strong { color: var(--accent); }
 .asset-identity strong, .asset-identity small { display: block; }
@@ -317,8 +318,10 @@ dialog.modal::backdrop { background: #141a16a0; }
   .holdings-overview-table { min-width: 0; }
   .holdings-overview-table :is(th, td) { padding-inline: 7px; }
   .holdings-overview-table :is(th, td):is(:first-child, :last-of-type) { padding-inline: 7px; }
-  .holdings-overview-table :is(.overview-price, .overview-weight, .overview-return-label) { display: none; }
-  .holdings-overview-table .asset-identity small { max-width: 24vw; }
+  .holdings-overview-table :is(.overview-price, .overview-weight) { display: none; }
+  .holdings-overview-table .asset-identity { gap: 6px; }
+  .holdings-overview-table .asset-identity :is(strong, small) { max-width: 24vw; overflow: hidden; text-overflow: ellipsis; }
+  .holdings-overview-table .asset-avatar { width: 24px; height: 24px; }
   .portfolio-breakdown dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .portfolio-breakdown dl > div:nth-child(n+3) { border-top: 1px solid var(--border); }
   .portfolio-breakdown dl > div:nth-child(4) { border-left: 1px solid var(--border); }
