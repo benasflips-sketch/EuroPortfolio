@@ -166,9 +166,12 @@ export function Dashboard(props: PageProps) {
         <h1>Portfolio overview</h1>
         <p>Valuation as of {dateLabel(summary.as_of, settings)}</p>
       </div>
-      {workspace === 'real' && <button className="button demo-entry" type="button" onClick={() => setWorkspace('demo')}>
-        <FlaskConical size={15} strokeWidth={1.7} /> Explore demo
-      </button>}
+      <div className="dashboard-actions">
+        {workspace === 'real' && <button className="button demo-entry" type="button" onClick={() => setWorkspace('demo')}>
+          <FlaskConical size={15} strokeWidth={1.7} /> Explore demo
+        </button>}
+        <a href="#transactions?new=stock" className="button"><Plus size={15} /> Add stock</a>
+      </div>
     </section>
     <dl className="panel metric-grid dashboard-metrics">
       <Metric label="Total portfolio value" value={moneyValue(summary.value)} detail="Investments and cash" />
@@ -213,7 +216,7 @@ export function Dashboard(props: PageProps) {
             <td className="overview-weight">{percent(row.weight, locale, 1)}</td>
           </tr>)}</tbody>
         </table>
-      </div> : <div className="empty-holdings muted"><span>No open positions</span><a href="#transactions?new=1" className="text-button"><Plus size={14} /> Record a buy</a></div>}
+      </div> : <div className="empty-holdings muted"><span>No open positions</span></div>}
     </section>
     <section className="panel portfolio-breakdown">
       <div className="panel-heading">

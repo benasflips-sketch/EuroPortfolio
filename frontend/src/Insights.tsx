@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Columns3, Search, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChartCandlestick, ChevronDown, ChevronRight, Columns3, Plus, Search, X } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
@@ -32,6 +32,20 @@ const transactionLabels: Record<string, string> = {
   withdrawal: 'Withdrawal',
   fee: 'Trading fee',
   split: 'Stock split',
+}
+
+const chartVenues: Record<string, string> = {
+  NASDAQ: 'NASDAQ',
+  NYSE: 'NYSE',
+  XNAS: 'NASDAQ',
+  XNYS: 'NYSE',
+}
+
+function holdingChartLink(holding: Holding) {
+  const venue = chartVenues[holding.exchange]
+  return venue && holding.ticker
+    ? `#market-charts?symbol=${encodeURIComponent(`${venue}:${holding.ticker}`)}`
+    : '#market-charts'
 }
 
 const tooltipStyle = {
@@ -304,6 +318,9 @@ function HoldingDialog({ holding, data, close }: { holding: Holding; data: Portf
             <div className="insights-holding-id">{holding.ticker || holding.isin}{holding.exchange ? ` · ${holding.exchange}` : ''}</div>
             <h2 id="insights-holding-title">{holding.name || holding.ticker || holding.isin}</h2>
             <p className="muted">{[holding.asset_type, holding.sector, holding.country, holding.currency].filter(Boolean).join(' · ')}</p>
+            <a className="text-button insights-holding-chart-link" href={holdingChartLink(holding)}>
+              <ChartCandlestick size={15} aria-hidden="true" /> Market chart
+            </a>
           </div>
           <button type="button" className="icon-button" aria-label="Close holding" onClick={() => dialog.current?.close()}>
             <X size={19} />
@@ -523,9 +540,12 @@ export function Holdings({ data }: PageProps) {
 
   return (
     <div className="insights-page">
-      <header className="page-header">
+      <header className="page-header insights-holdings-header">
         <div><h1>Holdings</h1><p>Open positions, acquisition costs and current valuations.</p></div>
-        <ColumnPicker columns={pickedColumns} onToggle={toggleColumn} onReset={() => setPickedColumns(defaultHoldingColumns)} />
+        <div className="insights-holdings-actions">
+          <a className="button primary" href="#transactions?new=stock"><Plus size={16} aria-hidden="true" /> Add stock</a>
+          <ColumnPicker columns={pickedColumns} onToggle={toggleColumn} onReset={() => setPickedColumns(defaultHoldingColumns)} />
+        </div>
       </header>
       <div className="insights-stats insights-position-stats">
         <Statistic label="Open positions" value={quantity(data.holdings.length)} />

@@ -11,7 +11,7 @@ type TransactionDraft = Omit<Transaction, 'id' | 'total_value' | 'fx_date' | 'fx
 type DecimalField = 'quantity' | 'price' | 'amount' | 'fee' | 'tax' | 'fx_rate'
 type OrderField = 'date' | 'type' | 'name' | 'broker' | 'currency' | 'quantity' | 'price' | 'total_value'
 type Order = { field: OrderField; direction: 1 | -1 }
-type Editor = { title: string; id?: string; draft: TransactionDraft }
+type Editor = { title: string; id?: string; stock?: boolean; draft: TransactionDraft }
 type ImportRow = { row: number; transaction: Transaction | null; errors: string[]; duplicate: boolean }
 type ImportResult = { rows: ImportRow[]; valid_count: number; imported_count?: number }
 
@@ -49,27 +49,31 @@ const IMPORT_FIELDS: { key: keyof Omit<Transaction, 'id' | 'total_value'>; label
   { key: 'status', label: 'Status' },
 ]
 
-function newDraft(currency: Transaction['currency']): TransactionDraft {
+function newEditor(currency: Transaction['currency'], stock = false): Editor {
   return {
-    date: isoToday(),
-    type: 'buy',
-    name: '',
-    ticker: '',
-    isin: '',
-    exchange: '',
-    asset_type: '',
-    sector: '',
-    country: '',
-    currency,
-    quantity: null,
-    price: null,
-    amount: null,
-    fee: null,
-    tax: null,
-    fx_rate: null,
-    broker: '',
-    notes: '',
-    status: 'confirmed',
+    title: stock ? 'Add stock' : 'Add transaction',
+    stock,
+    draft: {
+      date: isoToday(),
+      type: 'buy',
+      name: '',
+      ticker: '',
+      isin: '',
+      exchange: '',
+      asset_type: stock ? 'Stock' : '',
+      sector: '',
+      country: '',
+      currency,
+      quantity: null,
+      price: null,
+      amount: null,
+      fee: null,
+      tax: null,
+      fx_rate: null,
+      broker: '',
+      notes: '',
+      status: 'confirmed',
+    },
   }
 }
 
@@ -159,11 +163,12 @@ function executionRateHint(draft: TransactionDraft, existing: Transaction | unde
   return `${instruction} ${cacheHint} If a historical rate is unavailable, the affected P&L stays unavailable.`
 }
 
-function TransactionFields({ draft, setDraft, existing, settings }: {
+function TransactionFields({ draft, setDraft, existing, settings, stock }: {
   draft: TransactionDraft
   setDraft: (value: TransactionDraft) => void
   existing?: Transaction
   settings: PageProps['data']['settings']
+  stock?: boolean
 }) {
   const update = <K extends keyof TransactionDraft>(key: K, value: TransactionDraft[K]) => setDraft({ ...draft, [key]: value })
   const isTrade = draft.type === 'buy' || draft.type === 'sell'
@@ -188,9 +193,11 @@ function TransactionFields({ draft, setDraft, existing, settings }: {
     <div className="ledger-fields">
       <label className="ledger-field">
         <span>Type</span>
-        <select value={draft.type} onChange={event => setDraft({ ...draft, type: event.target.value as TransactionType, status: 'confirmed' })}>
-          {Object.entries(TYPE_LABELS).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
-        </select>
+        {stock ? <input value={TYPE_LABELS.buy} readOnly /> : (
+          <select value={draft.type} onChange={event => setDraft({ ...draft, type: event.target.value as TransactionType, status: 'confirmed' })}>
+            {Object.entries(TYPE_LABELS).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
+          </select>
+        )}
       </label>
       <label className="ledger-field">
         <span>Transaction date *</span>
@@ -412,16 +419,25 @@ export function Transactions({ data, workspace, refresh, notify }: PageProps) {
   useEffect(() => {
     function openNew() {
       setError('')
-      setEditor({ title: 'Add transaction', draft: newDraft(settings.base_currency) })
+      setEditor(newEditor(settings.base_currency))
     }
 
-    const [route, queryString] = window.location.hash.split('?')
-    if (route === '#transactions' && new URLSearchParams(queryString).get('new') === '1') {
-      openNew()
+    function consumeAction() {
+      const [route, queryString] = window.location.hash.split('?')
+      const action = new URLSearchParams(queryString).get('new')
+      if (route !== '#transactions' || (action !== '1' && action !== 'stock')) return
+      setError('')
+      setEditor(newEditor(settings.base_currency, action === 'stock'))
       window.history.replaceState(window.history.state, '', route)
     }
+
+    consumeAction()
     window.addEventListener('europortfolio:new-transaction', openNew)
-    return () => window.removeEventListener('europortfolio:new-transaction', openNew)
+    window.addEventListener('hashchange', consumeAction)
+    return () => {
+      window.removeEventListener('europortfolio:new-transaction', openNew)
+      window.removeEventListener('hashchange', consumeAction)
+    }
   }, [settings.base_currency])
 
   const brokers = useMemo(() => [...new Set(transactions.map(item => item.broker).filter(Boolean))].sort(), [transactions])
@@ -473,7 +489,7 @@ export function Transactions({ data, workspace, refresh, notify }: PageProps) {
 
   function add() {
     setError('')
-    setEditor({ title: 'Add transaction', draft: newDraft(settings.base_currency) })
+    setEditor(newEditor(settings.base_currency))
   }
 
   function close() {
@@ -599,11 +615,13 @@ export function Transactions({ data, workspace, refresh, notify }: PageProps) {
             void change(path, editor.id ? 'PUT' : 'POST', editor.id ? 'Transaction updated.' : 'Transaction added.', transactionPayload(editor.draft))
           }}>
             <div className="ledger-dialog-body">
+              {editor.stock && <p className="ledger-help ledger-stock-intro">Record a stock purchase you’ve already made.</p>}
               <TransactionFields
                 draft={editor.draft}
                 setDraft={draft => setEditor({ ...editor, draft })}
                 existing={transactions.find(transaction => transaction.id === editor.id)}
                 settings={settings}
+                stock={editor.stock}
               />
               {error && <p className="ledger-error" role="alert">{error}</p>}
             </div>

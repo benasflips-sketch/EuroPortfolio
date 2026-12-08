@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
-  Activity, ArrowLeftRight, ChartNoAxesCombined, ChevronDown, CircleAlert, FlaskConical,
+  Activity, ArrowLeftRight, CandlestickChart, ChartNoAxesCombined, ChevronDown, CircleAlert, FlaskConical,
   LayoutDashboard, LockKeyhole, Menu, Moon, PanelLeftClose, PanelLeftOpen, Plus, Settings2,
   Sun, Wallet, X,
 } from 'lucide-react'
@@ -14,6 +14,7 @@ const Analytics = lazy(() => import('./Insights').then((module) => ({ default: m
 const Dividends = lazy(() => import('./Insights').then((module) => ({ default: module.Dividends })))
 const Settings = lazy(() => import('./Settings').then((module) => ({ default: module.Settings })))
 const Transactions = lazy(() => import('./Transactions').then((module) => ({ default: module.Transactions })))
+const MarketCharts = lazy(() => import('./TradingView').then((module) => ({ default: module.MarketCharts })))
 
 const pages = [
   { id: 'dashboard', label: 'Overview', icon: LayoutDashboard, component: Dashboard },
@@ -21,6 +22,7 @@ const pages = [
   { id: 'transactions', label: 'Transactions', icon: ArrowLeftRight, component: Transactions },
   { id: 'analytics', label: 'Analytics', icon: ChartNoAxesCombined, component: Analytics },
   { id: 'dividends', label: 'Dividends', icon: Activity, component: Dividends },
+  { id: 'market-charts', label: 'Market charts', icon: CandlestickChart, component: MarketCharts },
   { id: 'settings', label: 'Settings', icon: Settings2, component: Settings },
 ] as const
 

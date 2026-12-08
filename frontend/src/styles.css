@@ -153,6 +153,7 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 
 .dashboard { display: grid; gap: 17px; }
 .dashboard > .page-header { margin-bottom: 4px; }
+.dashboard-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .metric { min-width: 0; padding: 15px 19px 13px; }
 .metric + .metric { border-left: 1px solid var(--border); }
@@ -321,6 +322,8 @@ dialog.modal::backdrop { background: #141a16a0; }
   .demo-label-short { display: inline; }
   .page-header { align-items: flex-start; gap: 8px; }
   .page-header h1 { font-size: 24px; }
+  .dashboard-header { flex-wrap: wrap; }
+  .dashboard-actions { justify-content: flex-start; }
   .demo-entry { min-height: 30px; padding: 0 7px; font-size: 10px; }
   .demo-entry svg { width: 13px; }
   .chart-footer { gap: 7px 10px; padding-inline: 12px; }

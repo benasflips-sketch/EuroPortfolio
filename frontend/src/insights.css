@@ -8,6 +8,15 @@
   margin-bottom: 0;
 }
 
+.insights-holdings-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
 .insights-grid,
 .insights-stats {
   display: grid;
@@ -558,6 +567,11 @@
   font-size: 0.83rem;
 }
 
+.insights-holding-chart-link {
+  width: fit-content;
+  margin-top: 7px;
+}
+
 .insights-holding-id {
   color: var(--muted);
   font-size: 0.77rem;
@@ -663,6 +677,15 @@
 @media (max-width: 620px) {
   .insights-page {
     gap: 14px;
+  }
+
+  .insights-holdings-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .insights-holdings-actions {
+    justify-content: space-between;
   }
 
   .insights-grid,
