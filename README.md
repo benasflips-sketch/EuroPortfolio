@@ -8,6 +8,7 @@ A fresh installation opens an empty real portfolio in the light theme. Use the f
 
 ## Features
 
+- Use **Add stock** on Overview or Holdings to record shares you already own.
 - Record buys, sells, dividends, deposits, withdrawals, trading fees and stock splits. Edit, duplicate, sort, filter or search transactions and undo or redo ledger changes.
 - Map and validate a broker CSV before import, detect duplicates, and export your ledger as CSV.
 - Track positions, cost basis, cash balances, daily change and contributions across EUR, USD, GBP, CHF, JPY, SEK, NOK, CAD and AUD. Enter UK trades and prices in pounds (GBP) or pence (GBX).
@@ -15,6 +16,7 @@ A fresh installation opens an empty real portfolio in the light theme. Use the f
 - Use **Columns** in Holdings to show acquisition and current FX, local and reporting-currency returns, and P&L. Open a holding or expand its lot count to review purchase-level prices, exchange rates and valuations.
 - Review historical valuations, allocation, drawdown, dividends, time-weighted and money-weighted returns, and comparisons with a benchmark for which you supply prices.
 - Enter prices and FX rates manually and import prices in bulk. When the real portfolio needs currency conversion, the app checks for ECB rates in the background. You can also refresh rates from Settings. Saved prices and rates are available offline.
+- Use **Market charts** to view TradingView stock and FX charts. The chart loads when you select a symbol and ask to view it.
 - Switch between light and dark themes, change the reporting currency and display formats, choose FIFO or weighted-average accounting, and back up or restore your portfolio locally.
 
 ![EuroPortfolio transaction ledger using the fictional demo portfolio](docs/screenshots/transactions.png)
@@ -34,6 +36,22 @@ npm --prefix frontend run build
 Open [EuroPortfolio](http://127.0.0.1:3000). FastAPI serves the built app and API on the same origin. On Windows, use `.venv\Scripts\python.exe` in place of `.venv/bin/python`.
 
 SQLite creates the local database under `data/` by default. Set `EUROPORTFOLIO_DB` before launch to use a different local file. The optional [environment example](.env.example) lists the available overrides. Use Settings to download a backup before moving or replacing your database.
+
+### macOS developer app
+
+The [macOS developer kit](desktop/macos/README.md) builds a native EuroPortfolio window on your Mac. It requires macOS 12 or later, Python 3.11 or later, and Apple Command Line Tools. The kit includes the built frontend. Its installer creates `~/Applications/EuroPortfolio.app` and uses `~/Library/Application Support/EuroPortfolio/` for local data.
+
+To package the developer kit from this repository, build the frontend and run the kit builder.
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend run build
+python3 desktop/macos/build_kit.py /absolute/path/EuroPortfolio-macOS-Developer-Kit.zip
+```
+
+### Market data
+
+TradingView charts show the provider’s available quotes. Exchanges can delay quotes. EuroPortfolio calculates valuations from prices entered in Settings or imported from CSV, and from saved ECB or manual exchange rates. Automatic market-price updates need a separate data feed whose terms permit using quotes in the calculations. [TradingView charting examples](https://github.com/tradingview/charting-library-examples)
 
 ## Development
 
