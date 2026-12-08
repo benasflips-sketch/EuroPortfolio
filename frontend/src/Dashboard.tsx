@@ -187,7 +187,8 @@ export function Dashboard(props: PageProps) {
         <p>Valuation as of {dateLabel(summary.as_of, settings)}
           {workspace === 'real' && data.market_data && <> · <a className="text-button" href="#settings">
             {!data.market_data.connected ? 'Set up market updates'
-              : data.market_data.issues.length ? 'Market updates need attention' : 'Market updates'}
+              : data.market_data.stream?.state === 'live' ? 'Live quotes'
+              : data.market_data.issues.length || data.market_data.stream?.state === 'fallback' ? 'Market updates need attention' : 'Market updates'}
           </a></>}
         </p>
       </div>

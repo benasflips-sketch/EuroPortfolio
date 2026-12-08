@@ -7,7 +7,7 @@ import {
 import { api } from './api'
 import { Dashboard } from './Dashboard'
 import { CURRENCIES } from './types'
-import type { Currency, Portfolio, SettingsData, Workspace } from './types'
+import type { Currency, MarketStreamStatus, Portfolio, SettingsData, Workspace } from './types'
 
 const MARKET_REFRESH_MS = 5 * 60 * 1000
 
@@ -128,6 +128,7 @@ export default function App() {
       data.summary.cash_breakdown.map(({ currency }) => currency).sort(),
     ])
     : null
+  const streaming = Boolean(marketScope && data?.settings.stream_market_data)
 
   const notify = useCallback((message: string) => {
     window.clearTimeout(toastTimer.current)
@@ -199,7 +200,7 @@ export default function App() {
     let running = false
     let retryTimer: number | undefined
     async function checkMarket() {
-      if (document.visibilityState !== 'visible' || running || Date.now() - attemptedAt < MARKET_REFRESH_MS) return
+      if (running || Date.now() - attemptedAt < MARKET_REFRESH_MS) return
       attemptedAt = Date.now()
       running = true
       try {
@@ -228,6 +229,37 @@ export default function App() {
       document.removeEventListener('visibilitychange', checkMarket)
     }
   }, [marketScope, refresh])
+
+  useEffect(() => {
+    if (!streaming) return
+    let active = true
+    let running = false
+    let lastStatus = ''
+    async function readStream() {
+      if (running || document.visibilityState !== 'visible') return
+      running = true
+      try {
+        const status = await api<MarketStreamStatus>('/market-data/stream', 'real')
+        const signature = JSON.stringify(status)
+        if (active && signature !== lastStatus) {
+          await refresh()
+          lastStatus = signature
+        }
+      } catch {
+        // Try the local server again on the next check.
+      } finally {
+        running = false
+      }
+    }
+    const timer = window.setInterval(readStream, 3000)
+    document.addEventListener('visibilitychange', readStream)
+    void readStream()
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', readStream)
+    }
+  }, [streaming, refresh])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme

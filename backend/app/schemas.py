@@ -158,6 +158,7 @@ class Price(Record):
     currency: QuoteCurrency
     price: NonnegativeDecimal
     source: Literal["manual", "demo", "twelvedata"] = "manual"
+    observed_at: Annotated[int, Field(gt=0)] | None = None
 
     @field_validator("ticker", "exchange", mode="before")
     @classmethod
@@ -170,6 +171,7 @@ class Rate(Record):
     currency: Currency
     rate: PositiveDecimal
     source: Literal["manual", "ecb", "demo", "twelvedata"] = "manual"
+    observed_at: Annotated[int, Field(gt=0)] | None = None
 
     @model_validator(mode="after")
     def validate_eur_rate(self):
@@ -187,6 +189,7 @@ class Settings(Record):
     number_locale: Annotated[str, Field(pattern=r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$")] = "en-IE"
     date_format: Literal["locale", "iso"] = "locale"
     provider: Literal["manual", "ecb"] = "ecb"
+    stream_market_data: bool = False
 
     @field_validator("benchmark_ticker", "benchmark_exchange", mode="before")
     @classmethod
@@ -219,6 +222,10 @@ class MarketCredentials(Record):
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", key):
             raise ValueError("Enter a Twelve Data API key.")
         return SecretStr(key)
+
+
+class MarketStreamingPreference(Record):
+    enabled: bool
 
 
 class Backup(Record):

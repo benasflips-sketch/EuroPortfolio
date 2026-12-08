@@ -33,14 +33,14 @@ def _targets(report: dict, settings: dict, prices: list[dict]):
     for holding in report["holdings"]:
         currencies.add(holding["currency"])
         ticker, exchange = holding["ticker"], holding["exchange"]
-        if not ticker or not TwelveDataProvider.mic(exchange):
+        if not TwelveDataProvider.valid_ticker(ticker) or not TwelveDataProvider.mic(exchange):
             issues.append(f"{ticker or holding['isin']}: Add a ticker and MIC exchange code to fetch its price.")
         else:
             assets[(ticker, exchange)] = holding["currency"]
 
     benchmark = (settings["benchmark_ticker"], settings["benchmark_exchange"])
     if benchmark[0] and benchmark not in assets:
-        if TwelveDataProvider.mic(benchmark[1]):
+        if TwelveDataProvider.valid_ticker(benchmark[0]) and TwelveDataProvider.mic(benchmark[1]):
             assets[benchmark] = None
             latest = next((row for row in reversed(prices)
                            if (row["ticker"], row["exchange"]) == benchmark
@@ -139,11 +139,13 @@ class MarketData:
             if active is None or active.revision != revision:
                 raise MarketDisconnected("The market-data connection changed during the refresh.")
             price_count = database.upsert_market_records(
-                session, "real", Close, price_updates, preserve_prices=True,
+                session, "real", Close, price_updates, provider_updates=True,
             )
-            rate_count = database.upsert_market_records(session, "real", ExchangeRate, rate_updates)
+            rate_count = database.upsert_market_records(
+                session, "real", ExchangeRate, rate_updates, provider_updates=True,
+            )
             if price_count < len(price_updates):
-                issues.append("Manual prices were kept where they shared a date with a provider quote.")
+                issues.append("Manual prices or newer live quotes were kept for matching dates.")
             result = {
                 "checked_at": datetime.now(UTC).isoformat(), "prices": price_count, "rates": rate_count,
                 "remaining": len(targets) - attempted, "issues": issues,

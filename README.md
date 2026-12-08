@@ -53,7 +53,9 @@ python3 desktop/macos/build_kit.py /absolute/path/EuroPortfolio-macOS-Developer-
 
 Open **Settings → Live market data** in the personal portfolio and enter a Twelve Data API key for your account. EuroPortfolio requests prices for open positions and the configured benchmark, plus EUR exchange rates for relevant currencies. Use the ticker and the exchange’s MIC code on trades, for example `AAPL` and `XNAS`.
 
-The app checks about every five minutes while visible. **Refresh quotes** checks on demand, subject to a short cooldown. Larger portfolios rotate through groups of up to eight observations to fit the provider’s per-minute allowance. Settings shows the time of the last check and which requests need attention. Exchange coverage, delays, and daily quotas depend on your Twelve Data plan. [Twelve Data API documentation](https://twelvedata.com/docs)
+Enable **Stream live quotes** in **Settings → Live market data** if your key supports Twelve Data WebSockets. The local service stays subscribed while EuroPortfolio is running, including when its window is in the background. The dashboard reads new prices and FX rates every few seconds while visible. Settings shows whether it is receiving quotes, waiting for quotes, or using periodic refresh. Exchanges can be closed or quotes delayed depending on your plan. [Twelve Data API documentation](https://twelvedata.com/docs)
+
+The app also checks about every five minutes. **Refresh quotes** checks on demand, subject to a short cooldown. Larger portfolios rotate through groups of up to eight observations to fit the provider’s per-minute allowance.
 
 The app keeps the latest observation per symbol or currency on each day. Current valuations and **After FX P&L** use those saved observations, with manual entries taking precedence on matching dates. ECB and manual data still supply historical FX, and you can import historical prices from CSV. Use **Market charts** for the separate TradingView display. [TradingView charting examples](https://github.com/tradingview/charting-library-examples)
 

@@ -58,6 +58,7 @@ export interface SettingsData {
   number_locale: string
   date_format: 'locale' | 'iso'
   provider: 'manual' | 'ecb'
+  stream_market_data?: boolean
 }
 
 export interface AcquisitionLot {
@@ -202,6 +203,13 @@ export interface PortfolioPnL {
   net_pnl_before_fx_pct: DecimalValue
 }
 
+export interface MarketStreamStatus {
+  state: 'off' | 'connecting' | 'waiting' | 'live' | 'fallback'
+  last_tick: number | null
+  issue: string | null
+  version: number
+}
+
 export interface MarketDataStatus {
   connected: boolean
   checked_at: string | null
@@ -209,6 +217,7 @@ export interface MarketDataStatus {
   rates: number
   remaining: number
   issues: string[]
+  stream?: MarketStreamStatus
 }
 
 export interface Portfolio {

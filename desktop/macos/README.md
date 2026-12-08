@@ -24,7 +24,7 @@ To reinstall, quit EuroPortfolio, move the existing `.app` aside in Finder, and 
 
 ## Automatic prices and FX
 
-In the personal portfolio, open **Settings → Live market data** and enter a Twelve Data API key. Use a ticker and exchange code when adding a holding, such as `AAPL` and `XNAS`. The app checks about every five minutes while visible, based on the coverage and delays of your Twelve Data plan. The key stays in the local database between launches and is excluded from portfolio backups.
+In the personal portfolio, open **Settings → Live market data** and enter a Twelve Data API key. Use a ticker and exchange code when adding a holding, such as `AAPL` and `XNAS`. Enable **Stream live quotes** if your key supports Twelve Data WebSockets. The app can receive updates while its window is in the background. Periodic refreshes remain available when a stream is unavailable. The key stays in the local database between launches and is excluded from portfolio backups.
 
 ## Build the ZIP from source
 

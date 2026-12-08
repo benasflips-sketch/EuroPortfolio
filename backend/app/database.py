@@ -152,7 +152,7 @@ def rate_key(record: dict) -> tuple[str, str, str]:
 
 def upsert_market_records(
     session: Session, workspace: str, table: type[Close] | type[ExchangeRate], records: list,
-    *, preserve_prices: bool = False,
+    *, provider_updates: bool = False,
 ) -> int:
     from sqlalchemy.dialects.sqlite import insert
 
@@ -171,9 +171,16 @@ def upsert_market_records(
             for record in batch
         ]
         statement = insert(table).values(rows)
+        condition = None
+        if provider_updates:
+            previous = func.coalesce(table.payload["observed_at"].as_integer(), 0)
+            incoming = func.coalesce(statement.excluded.payload["observed_at"].as_integer(), 0)
+            condition = incoming >= previous
+            if table is Close:
+                condition = condition & (Close.payload["source"].as_string() == "twelvedata")
         result = session.execute(statement.on_conflict_do_update(
             index_elements=keys, set_={"payload": statement.excluded.payload},
-            where=Close.payload["source"].as_string() == "twelvedata" if preserve_prices else None,
+            where=condition,
         ))
         updated += result.rowcount
     return updated

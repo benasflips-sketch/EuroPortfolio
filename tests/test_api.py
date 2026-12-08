@@ -1,16 +1,18 @@
 """API integration tests against an isolated SQLite file."""
 
+import asyncio
 import json
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
+from time import monotonic, sleep
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app import providers
+from backend.app import providers, stream
 from backend.app.ledger import pending_rate_range, rate_coverage
 from backend.app.main import create_app
 from backend.app.schemas import Rate
@@ -194,6 +196,75 @@ def test_price_refresh_continues_when_fx_response_is_unreadable(tmp_path):
         assert (result["prices"], result["rates"]) == (1, 0)
         assert result["issues"] == ["USD/EUR: Twelve Data returned an unreadable response for this request."]
         assert Decimal(portfolio(session)["holdings"][0]["price"]) == 112
+
+
+def test_streamed_quotes_update_the_portfolio_and_keep_newer_prices(tmp_path, monkeypatch):
+    timestamp = int(datetime.now(UTC).timestamp())
+    stream_events = [
+        {"event": "subscribe-status", "status": "ok"},
+        {"event": "price", "symbol": "EXM", "exchange": "NYSE", "currency": "USD",
+         "price": "800", "timestamp": timestamp},
+        {"event": "price", "symbol": "EXM", "exchange": "NASDAQ", "currency": "USD",
+         "price": "110", "timestamp": timestamp},
+        {"event": "price", "symbol": "EXM", "exchange": "NASDAQ", "currency": "USD",
+         "price": "80", "timestamp": timestamp - 1},
+        {"event": "price", "symbol": "USD/EUR", "price": "0.85", "timestamp": timestamp},
+    ]
+    messages = []
+
+    class Socket:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *error):
+            pass
+
+        async def send(self, raw):
+            messages.append(json.loads(raw))
+
+        async def recv(self):
+            if stream_events:
+                return json.dumps(stream_events.pop(0))
+            await asyncio.sleep(10)
+
+    def connect(url, **options):
+        assert url == "wss://ws.twelvedata.com/v1/quotes/price?apikey=test-key"
+        return Socket()
+
+    class PollingProvider(providers.TwelveDataProvider):
+        def _request(self, path, key, **params):
+            if path == "quote":
+                return {"symbol": "EXM", "mic_code": "XNAS", "datetime": date.today().isoformat(),
+                        "currency": "USD", "close": "80"}
+            return {"symbol": "USD/EUR", "timestamp": timestamp - 5, "rate": "0.80"}
+
+    monkeypatch.setattr(stream, "connect", connect)
+    monkeypatch.setattr(stream, "CONFIG_INTERVAL", 0.1)
+    monkeypatch.setattr(stream, "WRITE_INTERVAL", 0)
+    with TestClient(create_app(tmp_path / "market.sqlite3", quote_provider=PollingProvider()), base_url=API) as session:
+        assert session.put("/api/market-data/stream", json={"enabled": True}).status_code == 409
+        assert session.put("/api/market-data/stream?workspace=demo", json={"enabled": True}).status_code == 409
+        assert session.post("/api/transactions", json={
+            **BUY, "exchange": "XNAS", "currency": "USD", "quantity": "1", "price": "100", "fee": "0", "fx_rate": "1",
+        }).is_success
+        assert session.put("/api/market-data/connection", json={"api_key": "test-key"}).is_success
+        assert session.put("/api/market-data/stream", json={"enabled": True}).is_success
+        deadline = monotonic() + 5
+        while monotonic() < deadline:
+            status = session.get("/api/market-data/stream").json()
+            if status["state"] == "live" and status["version"] >= 2:
+                break
+            sleep(0.05)
+        else:
+            pytest.fail("The stream did not save both observations")
+        assert messages[0] == {"action": "subscribe", "params": {"symbols": "EXM:NASDAQ,USD/EUR"}}
+        assert status["last_tick"] == timestamp
+        assert "test-key" not in str(status)
+        assert session.post("/api/market-data/refresh").is_success
+        holding = portfolio(session)["holdings"][0]
+        assert Decimal(holding["price"]) == 110
+        assert Decimal(holding["unrealized"]) == Decimal("-6.5")
+        assert session.put("/api/market-data/stream", json={"enabled": False}).json()["state"] == "off"
 
 
 def test_same_day_order_and_undo_redo_survive_restart(tmp_path):

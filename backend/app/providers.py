@@ -88,6 +88,10 @@ class TwelveDataProvider:
         return exchange if re.fullmatch(r"[A-Z0-9]{4}", exchange) else None
 
     @staticmethod
+    def valid_ticker(ticker: str) -> bool:
+        return re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{0,31}", ticker) is not None
+
+    @staticmethod
     def _error(code) -> QuoteUnavailable:
         if code in (401, "401"):
             return QuoteUnavailable("Twelve Data rejected the API key. Check it in Settings.", stop=True)
@@ -124,7 +128,7 @@ class TwelveDataProvider:
 
     def quote(self, key: str, ticker: str, exchange: str, expected_currency: str | None) -> Price:
         mic = self.mic(exchange)
-        if not mic or not re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{0,31}", ticker):
+        if not mic or not self.valid_ticker(ticker):
             raise QuoteUnavailable("Use a ticker and an exchange code such as XNAS or XETR.")
         data = self._request("quote", key, symbol=ticker, mic_code=mic, interval="1day", eod="false")
         try:
@@ -157,6 +161,6 @@ class TwelveDataProvider:
             if not isinstance(timestamp, int) or timestamp <= 0 or timestamp > datetime.now().timestamp() + 300:
                 raise ValueError
             observed = datetime.fromtimestamp(timestamp).date()
-            return Rate(date=observed, currency=currency, rate=data["rate"], source="twelvedata")
+            return Rate(date=observed, currency=currency, rate=data["rate"], source="twelvedata", observed_at=timestamp)
         except (KeyError, ValueError, OverflowError, OSError):
             raise QuoteUnavailable("The provider returned an invalid exchange rate or date.") from None

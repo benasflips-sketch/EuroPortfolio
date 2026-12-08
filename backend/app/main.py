@@ -1,8 +1,9 @@
 """Local EuroPortfolio API and distribution entry point."""
 
+import asyncio
 import os
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -56,6 +57,7 @@ from .schemas import (
     Identifier,
     MappedCsv,
     MarketCredentials,
+    MarketStreamingPreference,
     Price,
     Rate,
     RateRefresh,
@@ -64,6 +66,7 @@ from .schemas import (
     TransactionWrite,
     Workspace,
 )
+from .stream import MarketStream
 
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 DEV_PORTS = frozenset({3000, 5173, 8000, 8010})
@@ -89,6 +92,7 @@ def create_app(
     db = Database(db_path)
     exchange_provider = provider or ECBProvider()
     market = MarketData(db, quote_provider or TwelveDataProvider())
+    stream = MarketStream(market)
     refresh_lock = Lock()
     last_attempt = float("-inf")
     extra_hosts = {
@@ -101,9 +105,13 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         db.initialize()
+        stream_task = asyncio.create_task(stream.run())
         try:
             yield
         finally:
+            stream_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await stream_task
             db.engine.dispose()
 
     app = FastAPI(
@@ -198,7 +206,9 @@ def create_app(
             rates = database.rates(session, workspace)
             can_undo = book is not None and book.history_cursor > 0
             can_redo = book is not None and next_change(session, workspace, book.history_cursor)
-            market_data = market.status(session.get(MarketConnection, workspace))
+            connection = session.get(MarketConnection, workspace)
+            market_data = market.status(connection)
+            market_data["stream"] = stream.public_status(connection, settings.get("stream_market_data", False))
         calculations = analyze(transactions, prices, rates, settings)
         return jsonable_encoder({
             **calculations, "settings": settings, "workspace": workspace,
@@ -315,7 +325,7 @@ def create_app(
     @api.put("/prices")
     def save_price(price: Price, workspace: Workspace = "real"):
         prepare(workspace)
-        record = price.model_copy(update={"source": "manual"}).model_dump(mode="json")
+        record = price.model_copy(update={"source": "manual", "observed_at": None}).model_dump(mode="json", exclude_none=True)
         with db.session(write=True) as session:
             database.upsert_market_records(session, workspace, Close, [record])
         return record
@@ -344,6 +354,26 @@ def create_app(
         except MarketRefreshBusy as error:
             raise HTTPException(429, str(error)) from error
 
+    @api.get("/market-data/stream")
+    def stream_status(workspace: Workspace = "real"):
+        require_real_market(workspace)
+        with db.session() as session:
+            settings = book_settings(session.get(Book, workspace))
+            return stream.public_status(
+                session.get(MarketConnection, workspace), settings.get("stream_market_data", False),
+            )
+
+    @api.put("/market-data/stream")
+    def set_market_stream(values: MarketStreamingPreference, workspace: Workspace = "real"):
+        require_real_market(workspace)
+        with db.session(write=True) as session:
+            connection = session.get(MarketConnection, workspace)
+            if values.enabled and connection is None:
+                raise HTTPException(409, "Connect a Twelve Data API key before enabling streaming.")
+            book = load_book(session, workspace)
+            book.settings = book_settings(book) | {"stream_market_data": values.enabled}
+            return stream.public_status(connection, values.enabled)
+
     @api.post("/prices/import")
     def import_prices(data: CsvInput, workspace: Workspace = "real"):
         prepare(workspace)
@@ -358,7 +388,7 @@ def create_app(
     @api.put("/rates")
     def save_rate(rate: Rate, workspace: Workspace = "real"):
         prepare(workspace)
-        record = rate.model_copy(update={"source": "manual"}).model_dump(mode="json")
+        record = rate.model_copy(update={"source": "manual", "observed_at": None}).model_dump(mode="json", exclude_none=True)
         with db.session(write=True) as session:
             database.upsert_market_records(session, workspace, ExchangeRate, [record])
         return record

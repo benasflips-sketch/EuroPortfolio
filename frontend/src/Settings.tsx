@@ -65,8 +65,20 @@ function ErrorMessage({ text }: { text: string }) {
 
 function LiveMarketData({ data, workspace, refresh, notify }: PageProps) {
   const [key, setKey] = useState('')
+  const [pendingStream, setPendingStream] = useState<boolean | null>(null)
   const { busy, error, run } = useSettingsAction()
   const market = data.market_data
+  const streaming = pendingStream ?? data.settings.stream_market_data ?? false
+  const streamLabels = {
+    off: 'Periodic quote refresh',
+    connecting: 'Connecting to the live stream…',
+    waiting: 'Waiting for live quotes',
+    live: 'Receiving live quotes',
+    fallback: 'Live stream unavailable. Using periodic refresh.',
+  }
+  const streamDate = new Intl.DateTimeFormat(data.settings.number_locale, {
+    dateStyle: 'medium', timeStyle: 'medium',
+  })
   const checkedAt = market.checked_at && new Intl.DateTimeFormat(data.settings.number_locale, {
     dateStyle: 'medium', timeStyle: 'short',
   }).format(new Date(market.checked_at))
@@ -99,10 +111,32 @@ function LiveMarketData({ data, workspace, refresh, notify }: PageProps) {
     })
   }
 
+  function setStreaming(enabled: boolean) {
+    setPendingStream(enabled)
+    void run('stream', async () => {
+      try {
+        await api('/market-data/stream', workspace, { method: 'PUT', body: JSON.stringify({ enabled }) })
+        await refresh()
+      } finally {
+        setPendingStream(null)
+      }
+    })
+  }
+
   return (
     <SettingsPanel icon={<Radio size={19} />} title="Live market data" description="Refresh portfolio prices and FX rates through Twelve Data.">
       {market.connected && (
         <div className="ledger-settings-form market-data-status" aria-live="polite">
+          <label>
+            <input type="checkbox" checked={streaming} disabled={Boolean(busy)}
+              onChange={event => setStreaming(event.target.checked)} /> Stream live quotes
+          </label>
+          <p className="ledger-help">Streaming requires WebSocket access for your symbols on your Twelve Data plan.</p>
+          <strong>{streamLabels[market.stream?.state ?? 'off']}</strong>
+          {market.stream?.last_tick && <p className="ledger-help">
+            Latest streamed quote {streamDate.format(new Date(market.stream.last_tick * 1000))}
+          </p>}
+          {market.stream?.issue && <p className="ledger-help">{market.stream.issue}</p>}
           <strong>{checkedAt ? `Last checked ${checkedAt}` : 'API key saved'}</strong>
           {checkedAt && <p className="ledger-help">
             Saved {market.prices} {market.prices === 1 ? 'price' : 'prices'} and {market.rates} {market.rates === 1 ? 'FX rate' : 'FX rates'}.
@@ -129,7 +163,7 @@ function LiveMarketData({ data, workspace, refresh, notify }: PageProps) {
           <input type="password" autoComplete="off" autoCapitalize="none" spellCheck={false} required maxLength={128}
             value={key} onChange={event => setKey(event.target.value)} />
         </label>
-        <p className="ledger-help">While EuroPortfolio is open and visible, it checks about every five minutes. Exchange coverage and delay depend on your plan.</p>
+        <p className="ledger-help">EuroPortfolio also checks periodically while open. Exchange coverage and delays depend on your plan.</p>
         <p className="ledger-help">The app stores your key locally and sends it to Twelve Data with each requested symbol or currency pair.</p>
         <div className="ledger-settings-actions">
           <button type="submit" className={market.connected ? 'button' : 'button primary'} disabled={!key.trim() || Boolean(busy)}>
