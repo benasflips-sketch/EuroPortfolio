@@ -299,6 +299,17 @@ dialog.modal::backdrop { background: var(--backdrop); }
 @media (max-width: 940px) {
   .pnl-charts { grid-template-columns: minmax(0, 1fr); gap: 13px; }
 }
+@media (max-width: 860px) {
+  .dashboard-overview { grid-template-columns: minmax(0, 1fr); }
+  .portfolio-summary {
+    padding: 14px 15px 4px; border-left: 0; border-top: 1px solid var(--border);
+    border-radius: 0 0 calc(var(--panel-radius) - 1px) calc(var(--panel-radius) - 1px);
+  }
+  .portfolio-summary dl { margin-top: 2px; grid-template-rows: none; }
+  .metric { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; align-items: center; padding-block: 9px; }
+  .metric-value { grid-row: span 2; font-size: 18px; }
+  .metric-note { grid-column: 1; }
+}
 @media (max-width: 760px) {
   .app-content { margin-left: 0; }
   .sidebar { width: min(265px, 82vw) !important; transform: translateX(-101%); visibility: hidden; }
@@ -317,19 +328,10 @@ dialog.modal::backdrop { background: var(--backdrop); }
   .topbar-context, .breadcrumb-separator { display: none; }
   .main-content { padding: 20px 14px 30px; }
   .dashboard { gap: 14px; }
-  .dashboard-overview { grid-template-columns: minmax(0, 1fr); }
   .dashboard-positions { gap: 14px; }
   .dashboard-chart .chart-heading { gap: 12px; padding: 17px 15px 3px; }
   .balance-value { font-size: clamp(32px, 7vw, 42px); }
   .value-plot { height: 224px; min-height: 224px; }
-  .portfolio-summary {
-    padding: 14px 15px 4px; border-left: 0; border-top: 1px solid var(--border);
-    border-radius: 0 0 calc(var(--panel-radius) - 1px) calc(var(--panel-radius) - 1px);
-  }
-  .portfolio-summary dl { margin-top: 2px; grid-template-rows: none; }
-  .metric { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; align-items: center; padding-block: 9px; }
-  .metric-value { grid-row: span 2; font-size: 18px; }
-  .metric-note { grid-column: 1; }
   .portfolio-breakdown dl > div { padding: 12px; }
 }
 @media (max-width: 420px) {
