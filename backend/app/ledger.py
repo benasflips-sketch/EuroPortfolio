@@ -90,7 +90,7 @@ def transaction_payload(
     values: TransactionInput, *, tx_id: str | None = None,
     rates: HistoricalRates | None = None, previous: dict | None = None,
 ) -> dict:
-    payload = values.model_dump(mode="json", exclude={"id"})
+    payload = values.model_dump(mode="json", exclude={"id", "fx_units_per_eur"})
     record = Transaction(id=tx_id or uuid4().hex, **payload).model_dump(mode="json")
     if isinstance(values, Transaction):
         # A re-imported snapshot can have legacy, absent provenance intentionally.

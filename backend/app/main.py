@@ -61,7 +61,7 @@ from .schemas import (
     RateRefresh,
     Settings,
     TransactionCreate,
-    TransactionInput,
+    TransactionWrite,
     Workspace,
 )
 
@@ -220,7 +220,7 @@ def create_app(
 
     @api.put("/transactions/{tx_id}")
     def update_transaction(
-        tx_id: Identifier, values: TransactionInput, workspace: Workspace = "real",
+        tx_id: Identifier, values: TransactionWrite, workspace: Workspace = "real",
     ):
         prepare(workspace)
         with db.session(write=True) as session:

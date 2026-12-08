@@ -8,8 +8,8 @@ From Transactions, open the CSV import dialog, choose a file and map its columns
 
 - Trades need a ticker or ISIN, quantity, unit price, and transaction currency. Include the ticker and exchange to match dated prices to a specific listing.
 - Deposits, withdrawals, fees and dividends use a positive amount in the original currency. Record dividend withholding and fees separately from gross income. Enter a split factor in the quantity column, such as 2 for a two-for-one split.
-- The execution FX rate in the form or CSV `fx_rate` column means **EUR per one unit of the transaction currency**. If your broker quotes 1.10 USD per EUR, enter the reciprocal, around `0.9090909091`. With EUR as the reporting currency, Holdings shows the reciprocal quote. For other reporting currencies it shows the cross rate in trading units per reporting unit.
-- For a UK listing, enter the unit used by the source. A quoted price of 250 pence is `250` with `GBX`, or `2.50` with `GBP`. The specific code `GBp` is also accepted as pence. A manual GBX execution rate uses EUR per pence. For example, an execution rate of 1.20 EUR per GBP is 0.012 EUR per GBX.
+- In the transaction form, **Execution FX rate** uses units of the trade currency per €1. For example, enter `1.12` for EUR/USD when €1 buys $1.12. A $112 trade then costs €100 before fees. The CSV `fx_rate` column and portfolio backups use **EUR per unit of the trade currency**. With EUR as the reporting currency, Holdings shows the same quote direction as the transaction form. For other reporting currencies it shows trading units per reporting unit.
+- For a UK listing, enter the unit used by the source. A quoted price of 250 pence is `250` with `GBX`, or `2.50` with `GBP`. The specific code `GBp` is also accepted as pence. The form’s EUR/GBX rate uses pence per euro. The CSV `fx_rate` for GBX uses euros per penny.
 - Exported CSVs include any stored FX observation date and source. Reimporting an export maps those fields automatically. Existing CSV files retain their original rate convention and meaning.
 
 ## Manual prices and FX

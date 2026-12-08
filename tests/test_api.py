@@ -235,6 +235,29 @@ def test_market_overrides_do_not_reprice_executed_trades(client):
     assert Decimal(holding["unrealized"]).quantize(Decimal("0.01")) == Decimal("90.91")
 
 
+def test_eur_usd_pair_entry_values_trade_and_preserves_saved_rate(client):
+    trade = {**BUY, "currency": "USD", "quantity": "1", "price": "112", "fee": "0"}
+    created = client.post("/api/transactions", json={**trade, "fx_units_per_eur": "1.12"})
+    assert created.status_code == 201, created.text
+    row = created.json()
+    assert row["fx_rate"] == "0.8928571428571428571429"
+    assert row["fx_source"] == "execution"
+    assert row["fx_date"] == TRADE_DAY
+    assert "fx_units_per_eur" not in row
+    assert Decimal(portfolio(client)["holdings"][0]["cost_basis"]).quantize(Decimal("0.01")) == 100
+
+    path = f"/api/transactions/{row['id']}"
+    edited = client.put(path, json={**trade, "notes": "Kept the original quote"})
+    assert edited.json()["fx_rate"] == row["fx_rate"]
+    corrected = client.put(path, json={**trade, "fx_units_per_eur": "1.25"})
+    assert corrected.json()["fx_rate"] == "0.8"
+    assert Decimal(portfolio(client)["holdings"][0]["cost_basis"]).quantize(Decimal("0.01")) == Decimal("89.60")
+    assert client.put(path, json={**trade, "fx_units_per_eur": "0"}).status_code == 422
+    assert client.put(path, json={**trade, "fx_rate": "0.8", "fx_units_per_eur": "1.25"}).status_code == 422
+    assert client.put(path, json={**trade, "currency": "EUR", "fx_units_per_eur": "1.25"}).status_code == 422
+    assert "fx_units_per_eur" not in client.get("/api/backup").json()["transactions"][0]
+
+
 def test_gbx_alias_and_weekend_capture_use_original_pence_units(client):
     observed_day = "2024-01-05"
     trade = {

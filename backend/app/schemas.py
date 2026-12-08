@@ -2,7 +2,7 @@
 
 import re
 from datetime import date as CalendarDate
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -11,6 +11,8 @@ from pydantic import (
     ConfigDict,
     Field,
     SecretStr,
+    TypeAdapter,
+    ValidationError,
     field_validator,
     model_validator,
 )
@@ -34,6 +36,7 @@ ExecutionFxSource = Literal["execution", "manual", "ecb", "twelvedata", "demo", 
 HISTORICAL_FX_MAX_AGE_DAYS = 7
 PositiveDecimal = Annotated[Decimal, Field(gt=0, max_digits=30, decimal_places=20)]
 ExecutionRate = Annotated[Decimal, Field(gt=0, max_digits=32, decimal_places=22)]
+_execution_rate = TypeAdapter(ExecutionRate)
 NonnegativeDecimal = Annotated[Decimal, Field(ge=0, max_digits=30, decimal_places=20)]
 Symbol = Annotated[str, Field(max_length=32)]
 Code = Annotated[str, Field(max_length=32)]
@@ -102,7 +105,28 @@ class TransactionInput(Record):
         return self
 
 
-class TransactionCreate(TransactionInput):
+class TransactionWrite(TransactionInput):
+    fx_units_per_eur: ExecutionRate | None = None
+
+    @model_validator(mode="after")
+    def convert_fx_pair(self):
+        if self.fx_units_per_eur is None:
+            return self
+        if self.fx_rate is not None:
+            raise ValueError("Provide only one execution FX rate.")
+        if self.currency == "EUR" or self.type == "split" or self.status == "estimated":
+            raise ValueError("This transaction does not use a foreign currency pair.")
+        with localcontext() as context:
+            context.prec = 68
+            rate = (1 / self.fx_units_per_eur).quantize(Decimal("1e-22")).normalize()
+        try:
+            self.fx_rate = _execution_rate.validate_python(rate)
+        except ValidationError:
+            raise ValueError("The EUR currency pair rate is outside the supported range.") from None
+        return self
+
+
+class TransactionCreate(TransactionWrite):
     id: Identifier | None = None
 
 

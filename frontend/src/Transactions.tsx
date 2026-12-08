@@ -7,8 +7,10 @@ import { QUOTE_CURRENCIES, type PageProps, type Transaction } from './types'
 import './ledger.css'
 
 type TransactionType = Transaction['type']
-type TransactionDraft = Omit<Transaction, 'id' | 'total_value' | 'fx_date' | 'fx_source'>
-type DecimalField = 'quantity' | 'price' | 'amount' | 'fee' | 'tax' | 'fx_rate'
+type TransactionDraft = Omit<Transaction, 'id' | 'total_value' | 'fx_date' | 'fx_source'> & {
+  fx_units_per_eur: string | null
+}
+type DecimalField = 'quantity' | 'price' | 'amount' | 'fee' | 'tax' | 'fx_units_per_eur'
 type OrderField = 'date' | 'type' | 'name' | 'broker' | 'currency' | 'quantity' | 'price' | 'total_value'
 type Order = { field: OrderField; direction: 1 | -1 }
 type Editor = { title: string; id?: string; stock?: boolean; draft: TransactionDraft }
@@ -70,6 +72,7 @@ function newEditor(currency: Transaction['currency'], stock = false): Editor {
       fee: null,
       tax: null,
       fx_rate: null,
+      fx_units_per_eur: null,
       broker: '',
       notes: '',
       status: 'confirmed',
@@ -83,12 +86,13 @@ function toDraft(transaction: Transaction): TransactionDraft {
   void total_value
   void fx_date
   void fx_source
-  return draft
+  return { ...draft, fx_units_per_eur: null }
 }
 
 function transactionPayload(draft: TransactionDraft) {
   const isTrade = draft.type === 'buy' || draft.type === 'sell'
   const isAsset = isTrade || draft.type === 'dividend' || draft.type === 'split'
+  const foreignFx = draft.currency !== 'EUR' && draft.type !== 'split' && draft.status === 'confirmed'
   return {
     ...draft,
     name: isAsset ? draft.name.trim() : '',
@@ -103,7 +107,8 @@ function transactionPayload(draft: TransactionDraft) {
     amount: !isTrade && draft.type !== 'split' ? draft.amount : null,
     fee: isTrade || draft.type === 'dividend' ? draft.fee : null,
     tax: draft.type === 'dividend' ? draft.tax : null,
-    fx_rate: draft.currency === 'EUR' || draft.type === 'split' || draft.status === 'estimated' ? null : draft.fx_rate,
+    fx_rate: foreignFx && draft.fx_units_per_eur === null ? draft.fx_rate : null,
+    fx_units_per_eur: foreignFx ? draft.fx_units_per_eur : null,
     status: draft.type === 'dividend' ? draft.status : 'confirmed',
   }
 }
@@ -148,19 +153,16 @@ function defaultMapping(columns: string[]) {
 }
 
 function executionRateHint(draft: TransactionDraft, existing: Transaction | undefined, settings: PageProps['data']['settings']) {
-  const unit = draft.currency === 'GBX' ? '1 penny (GBX)' : `1 ${draft.currency}`
-  const instruction = `Enter euros per ${unit}.`
-  const saved = existing?.date === draft.date && existing.currency === draft.currency && existing.fx_rate
-  if (saved && existing) {
+  const unit = draft.currency === 'GBX' ? 'British pence (GBX)' : draft.currency
+  const instruction = draft.currency === 'USD' ? 'For example, enter 1.12 if €1 = $1.12.' : `Enter ${unit} per €1.`
+  if (draft.fx_rate !== null) {
     const sources: Record<string, string> = { execution: 'Execution override', manual: 'Manual cache override', ecb: 'ECB reference rate', twelvedata: 'Twelve Data', demo: 'Demo rate', identity: 'Identity rate' }
-    const source = sources[existing.fx_source ?? ''] ?? 'Saved execution rate'
-    const effectiveDate = existing.fx_date ? ` · ${dateLabel(existing.fx_date, settings)}` : ''
-    return `${instruction} ${source}${effectiveDate}. Enter a new value to correct this transaction’s rate.`
+    const source = sources[existing?.fx_source ?? ''] ?? 'Saved execution rate'
+    const effectiveDate = existing?.fx_date ? ` · ${dateLabel(existing.fx_date, settings)}` : ''
+    const pair = number(1 / Number(draft.fx_rate), settings.number_locale, 12)
+    return `${instruction} Leave blank to keep ${pair} ${unit} per €1 (${source}${effectiveDate}).`
   }
-  const cacheHint = draft.currency === 'GBX'
-    ? 'Leave blank to use the eligible GBP rate divided by 100.'
-    : 'Leave blank to use the eligible cached rate on or before the transaction date.'
-  return `${instruction} ${cacheHint} If a historical rate is unavailable, the affected P&L stays unavailable.`
+  return `${instruction} Leave blank to use an available historical rate for the trade date.`
 }
 
 function TransactionFields({ draft, setDraft, existing, settings, stock }: {
@@ -202,7 +204,7 @@ function TransactionFields({ draft, setDraft, existing, settings, stock }: {
       <label className="ledger-field">
         <span>Transaction date *</span>
         <input type="date" value={draft.date} required max={isDividend && draft.status === 'estimated' ? undefined : isoToday()}
-          onChange={event => setDraft({ ...draft, date: event.target.value, fx_rate: null })} />
+          onChange={event => setDraft({ ...draft, date: event.target.value, fx_rate: null, fx_units_per_eur: null })} />
       </label>
       {isAsset && (
         <>
@@ -215,7 +217,7 @@ function TransactionFields({ draft, setDraft, existing, settings, stock }: {
       )}
       <label className="ledger-field">
         <span>Currency</span>
-        <select value={draft.currency} onChange={event => setDraft({ ...draft, currency: event.target.value as Transaction['currency'], fx_rate: null })}>
+        <select value={draft.currency} onChange={event => setDraft({ ...draft, currency: event.target.value as Transaction['currency'], fx_rate: null, fx_units_per_eur: null })}>
           {QUOTE_CURRENCIES.map(currency => <option key={currency} value={currency}>{currency === 'GBX' ? 'GBX (British pence)' : currency}</option>)}
         </select>
         {draft.currency === 'GBX' && !isSplit && <small>Enter prices and amounts in pence. For example, enter 120 for £1.20.</small>}
@@ -236,7 +238,7 @@ function TransactionFields({ draft, setDraft, existing, settings, stock }: {
       {(isTrade || isDividend) && decimalInput('fee', 'Trading fees')}
       {isDividend && decimalInput('tax', 'Withholding tax')}
       {draft.currency !== 'EUR' && draft.status !== 'estimated' && !isSplit &&
-        decimalInput('fx_rate', 'Execution FX rate', false, executionRateHint(draft, existing, settings))}
+        decimalInput('fx_units_per_eur', `Execution FX rate (EUR/${draft.currency})`, false, executionRateHint(draft, existing, settings))}
       {textInput('broker', 'Broker', 200)}
       {isAsset && (
         <details className="ledger-field-wide ledger-asset-details">
