@@ -11,7 +11,7 @@ ZERO = Decimal(0)
 ONE = Decimal(1)
 DAY = timedelta(days=1)
 PENCE = Decimal(100)
-SOURCE_PRIORITY = {"ecb": 0, "demo": 1, "manual": 2}
+SOURCE_PRIORITY = {"ecb": 0, "twelvedata": 1, "demo": 2, "manual": 3}
 
 
 def _decimal(value):

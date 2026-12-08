@@ -4,7 +4,7 @@ export const QUOTE_CURRENCIES = [...CURRENCIES, 'GBX'] as const
 export type QuoteCurrency = (typeof QUOTE_CURRENCIES)[number]
 export type Workspace = 'real' | 'demo'
 export type DecimalValue = string | null
-export type ExecutionFxSource = 'execution' | 'manual' | 'ecb' | 'demo' | 'identity'
+export type ExecutionFxSource = 'execution' | 'manual' | 'ecb' | 'twelvedata' | 'demo' | 'identity'
 export type TransactionType = 'buy' | 'sell' | 'dividend' | 'deposit' | 'withdrawal' | 'fee' | 'split'
 
 export interface Transaction {
@@ -202,11 +202,21 @@ export interface PortfolioPnL {
   net_pnl_before_fx_pct: DecimalValue
 }
 
+export interface MarketDataStatus {
+  connected: boolean
+  checked_at: string | null
+  prices: number
+  rates: number
+  remaining: number
+  issues: string[]
+}
+
 export interface Portfolio {
   settings: SettingsData
   transactions: Transaction[]
   prices: Price[]
   rates: Rate[]
+  market_data: MarketDataStatus
   can_undo: boolean
   can_redo: boolean
   summary: {

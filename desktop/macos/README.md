@@ -22,6 +22,10 @@ The app starts FastAPI on loopback and stops the server when its window closes. 
 
 To reinstall, quit EuroPortfolio, move the existing `.app` aside in Finder, and run the installer. Your database stays in Application Support. To use a different Python installation, point `EUROPORTFOLIO_PYTHON` at that Python executable when running the installer.
 
+## Automatic prices and FX
+
+In the personal portfolio, open **Settings → Live market data** and enter a Twelve Data API key. Use a ticker and exchange code when adding a holding, such as `AAPL` and `XNAS`. The app checks about every five minutes while visible, based on the coverage and delays of your Twelve Data plan. The key stays in the local database between launches and is excluded from portfolio backups.
+
 ## Build the ZIP from source
 
 From the repository root, build the React frontend and run the kit builder. Linux and macOS can assemble the ZIP. Compiling and opening the native app requires a Mac.

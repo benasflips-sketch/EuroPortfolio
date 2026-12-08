@@ -183,7 +183,12 @@ export function Dashboard(props: PageProps) {
     <section className="page-header dashboard-header">
       <div>
         <h1>Portfolio overview</h1>
-        <p>Valuation as of {dateLabel(summary.as_of, settings)}</p>
+        <p>Valuation as of {dateLabel(summary.as_of, settings)}
+          {workspace === 'real' && data.market_data && <> · <a className="text-button" href="#settings">
+            {!data.market_data.connected ? 'Set up market updates'
+              : data.market_data.issues.length ? 'Market updates need attention' : 'Market updates'}
+          </a></>}
+        </p>
       </div>
       <div className="dashboard-actions">
         {workspace === 'real' && <button className="text-button demo-entry" type="button" onClick={() => setWorkspace('demo')}>

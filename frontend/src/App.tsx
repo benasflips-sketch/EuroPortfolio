@@ -9,6 +9,8 @@ import { Dashboard } from './Dashboard'
 import { CURRENCIES } from './types'
 import type { Currency, Portfolio, SettingsData, Workspace } from './types'
 
+const MARKET_REFRESH_MS = 5 * 60 * 1000
+
 const Holdings = lazy(() => import('./Insights').then((module) => ({ default: module.Holdings })))
 const Analytics = lazy(() => import('./Insights').then((module) => ({ default: module.Analytics })))
 const Dividends = lazy(() => import('./Insights').then((module) => ({ default: module.Dividends })))
@@ -119,6 +121,13 @@ export default function App() {
       return earliest === null || transaction.date < earliest ? transaction.date : earliest
     }, null) : null
   const ecbScope = firstFxDate && data ? `${data.summary.as_of}/${firstFxDate}` : null
+  const marketScope = workspace === 'real' && data?.market_data?.connected
+    ? JSON.stringify([
+      data.settings.base_currency, data.settings.benchmark_ticker, data.settings.benchmark_exchange,
+      data.holdings.map(({ ticker, exchange, currency }) => [ticker, exchange, currency]).sort(),
+      data.summary.cash_breakdown.map(({ currency }) => currency).sort(),
+    ])
+    : null
 
   const notify = useCallback((message: string) => {
     window.clearTimeout(toastTimer.current)
@@ -182,6 +191,34 @@ export default function App() {
       .then(({ cached }) => cached ? undefined : refresh())
       .catch(() => undefined)
   }, [ecbScope, refresh])
+
+  useEffect(() => {
+    if (!marketScope) return
+    let active = true
+    let attemptedAt = 0
+    let running = false
+    async function checkMarket() {
+      if (document.visibilityState !== 'visible' || running || Date.now() - attemptedAt < MARKET_REFRESH_MS) return
+      attemptedAt = Date.now()
+      running = true
+      try {
+        await api('/market-data/refresh', 'real', { method: 'POST' })
+        if (active) await refresh()
+      } catch {
+        // A failed request leaves the previous local valuation on screen.
+      } finally {
+        running = false
+      }
+    }
+    void checkMarket()
+    const timer = window.setInterval(checkMarket, MARKET_REFRESH_MS)
+    document.addEventListener('visibilitychange', checkMarket)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', checkMarket)
+    }
+  }, [marketScope, refresh])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme

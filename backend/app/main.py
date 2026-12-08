@@ -18,7 +18,15 @@ from sqlalchemy import delete
 
 from . import database
 from .csv_io import export_transactions, parse_prices, parse_transactions
-from .database import Book, Close, Database, ExchangeRate, HistoryEntry, LedgerRow
+from .database import (
+    Book,
+    Close,
+    Database,
+    ExchangeRate,
+    HistoryEntry,
+    LedgerRow,
+    MarketConnection,
+)
 from .demo import BENCHMARK, demo_records
 from .engine import analyze, validate_ledger
 from .ledger import (
@@ -35,12 +43,19 @@ from .ledger import (
     rate_coverage,
     transaction_payload,
 )
-from .providers import ECBProvider, ExchangeRateProvider, ProviderUnavailable
+from .market import MarketData, MarketDisconnected, MarketRefreshBusy
+from .providers import (
+    ECBProvider,
+    ExchangeRateProvider,
+    ProviderUnavailable,
+    TwelveDataProvider,
+)
 from .schemas import (
     Backup,
     CsvInput,
     Identifier,
     MappedCsv,
+    MarketCredentials,
     Price,
     Rate,
     RateRefresh,
@@ -69,9 +84,11 @@ def network_location(value: str) -> tuple[str | None, int | None, str]:
 
 def create_app(
     db_path: str | Path | None = None, provider: ExchangeRateProvider | None = None,
+    quote_provider: TwelveDataProvider | None = None,
 ) -> FastAPI:
     db = Database(db_path)
     exchange_provider = provider or ECBProvider()
+    market = MarketData(db, quote_provider or TwelveDataProvider())
     refresh_lock = Lock()
     last_attempt = float("-inf")
     extra_hosts = {
@@ -181,11 +198,13 @@ def create_app(
             rates = database.rates(session, workspace)
             can_undo = book is not None and book.history_cursor > 0
             can_redo = book is not None and next_change(session, workspace, book.history_cursor)
+            market_data = market.status(session.get(MarketConnection, workspace))
         calculations = analyze(transactions, prices, rates, settings)
         return jsonable_encoder({
             **calculations, "settings": settings, "workspace": workspace,
             "transactions": [display_transaction(tx) for tx in transactions],
             "prices": prices, "rates": rates, "can_undo": can_undo, "can_redo": can_redo,
+            "market_data": market_data,
         }, custom_encoder={Decimal: str})
 
     @api.post("/transactions", status_code=201)
@@ -300,6 +319,30 @@ def create_app(
         with db.session(write=True) as session:
             database.upsert_market_records(session, workspace, Close, [record])
         return record
+
+    def require_real_market(workspace: Workspace) -> None:
+        if workspace != "real":
+            raise HTTPException(409, "The demo uses fictional prices and exchange rates.")
+
+    @api.put("/market-data/connection")
+    def connect_market(values: MarketCredentials, workspace: Workspace = "real"):
+        require_real_market(workspace)
+        return market.configure(values.api_key.get_secret_value())
+
+    @api.delete("/market-data/connection")
+    def disconnect_market(workspace: Workspace = "real"):
+        require_real_market(workspace)
+        return market.configure(None)
+
+    @api.post("/market-data/refresh")
+    def refresh_market(workspace: Workspace = "real"):
+        require_real_market(workspace)
+        try:
+            return market.refresh()
+        except MarketDisconnected as error:
+            raise HTTPException(409, str(error)) from error
+        except MarketRefreshBusy as error:
+            raise HTTPException(429, str(error)) from error
 
     @api.post("/prices/import")
     def import_prices(data: CsvInput, workspace: Workspace = "real"):

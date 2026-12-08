@@ -465,6 +465,16 @@
   gap: 12px;
 }
 
+.market-data-status {
+  gap: 7px;
+}
+
+.market-data-issues {
+  list-style: disc;
+  padding-inline-start: 18px;
+  overflow-wrap: anywhere;
+}
+
 .ledger-settings-divided {
   border-top: 1px solid var(--border);
   padding-top: 16px;

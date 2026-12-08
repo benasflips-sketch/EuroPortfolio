@@ -1,5 +1,6 @@
 """Validation at the HTTP and import boundaries."""
 
+import re
 from datetime import date as CalendarDate
 from decimal import Decimal
 from typing import Annotated, Literal
@@ -9,6 +10,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    SecretStr,
     field_validator,
     model_validator,
 )
@@ -28,7 +30,7 @@ QuoteCurrency = Annotated[Literal[IsoCurrency, "GBX"], BeforeValidator(_currency
 CURRENCIES = ("EUR", "USD", "GBP", "CHF", "JPY", "SEK", "NOK", "CAD", "AUD")
 Workspace = Literal["real", "demo"]
 TransactionType = Literal["buy", "sell", "dividend", "deposit", "withdrawal", "fee", "split"]
-ExecutionFxSource = Literal["execution", "manual", "ecb", "demo", "identity"]
+ExecutionFxSource = Literal["execution", "manual", "ecb", "twelvedata", "demo", "identity"]
 HISTORICAL_FX_MAX_AGE_DAYS = 7
 PositiveDecimal = Annotated[Decimal, Field(gt=0, max_digits=30, decimal_places=20)]
 ExecutionRate = Annotated[Decimal, Field(gt=0, max_digits=32, decimal_places=22)]
@@ -131,7 +133,7 @@ class Price(Record):
     date: RecordDate
     currency: QuoteCurrency
     price: NonnegativeDecimal
-    source: Literal["manual", "demo"] = "manual"
+    source: Literal["manual", "demo", "twelvedata"] = "manual"
 
     @field_validator("ticker", "exchange", mode="before")
     @classmethod
@@ -143,7 +145,7 @@ class Rate(Record):
     date: RecordDate
     currency: Currency
     rate: PositiveDecimal
-    source: Literal["manual", "ecb", "demo"] = "manual"
+    source: Literal["manual", "ecb", "demo", "twelvedata"] = "manual"
 
     @model_validator(mode="after")
     def validate_eur_rate(self):
@@ -181,6 +183,18 @@ class MappedCsv(CsvInput):
 class RateRefresh(Record):
     start: RecordDate | None = None
     end: RecordDate | None = None
+
+
+class MarketCredentials(Record):
+    api_key: SecretStr
+
+    @field_validator("api_key")
+    @classmethod
+    def validate_key(cls, value: SecretStr) -> SecretStr:
+        key = value.get_secret_value().strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", key):
+            raise ValueError("Enter a Twelve Data API key.")
+        return SecretStr(key)
 
 
 class Backup(Record):

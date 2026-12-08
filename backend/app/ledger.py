@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from . import database
 from .database import Book, ExchangeRate, HistoryEntry, LedgerRow
-from .engine import validate_ledger
+from .engine import SOURCE_PRIORITY, validate_ledger
 from .schemas import HISTORICAL_FX_MAX_AGE_DAYS, Settings, Transaction, TransactionInput
 
 HistoricalRates = dict[tuple[str, str], dict]
@@ -54,10 +54,9 @@ def display_transaction(payload: dict) -> dict:
 
 
 def historical_rates(session: Session, workspace: str) -> HistoricalRates:
-    order = {"manual": 2, "demo": 1, "ecb": 0}
     records = sorted(session.scalars(select(ExchangeRate.payload).where(
         ExchangeRate.workspace == workspace
-    )), key=lambda record: order[record["source"]])
+    )), key=lambda record: SOURCE_PRIORITY[record["source"]])
     return {(record["currency"], record["date"]): record for record in records}
 
 

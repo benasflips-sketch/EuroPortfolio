@@ -1,15 +1,17 @@
-"""Optional market data providers. Asset closes are supplied locally."""
+"""Optional exchange-rate and quote providers."""
 
 import csv
-from datetime import date
+import json
+import re
+from datetime import date, datetime
 from decimal import Decimal, DecimalException
 from io import StringIO
-from typing import Protocol
-from urllib.error import URLError
+from typing import ClassVar, Protocol
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
-from .schemas import CURRENCIES, Rate
+from .schemas import CURRENCIES, Price, Rate
 
 
 class ProviderUnavailable(RuntimeError):
@@ -57,3 +59,102 @@ class ECBProvider:
             raise ProviderUnavailable(
                 "ECB rates are unavailable. Cached and manual exchange rates are still usable."
             ) from None
+
+
+class QuoteUnavailable(ProviderUnavailable):
+    def __init__(self, message: str, *, stop: bool = False):
+        super().__init__(message)
+        self.stop = stop
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class TwelveDataProvider:
+    endpoint = "https://api.twelvedata.com"
+    max_response = 64_000
+    opener = build_opener(_NoRedirect())
+    exchange_mics: ClassVar[dict[str, str]] = {
+        "NASDAQ": "XNAS", "NYSE": "XNYS", "NYSE ARCA": "ARCX", "NYSEARCA": "ARCX", "AMEX": "XASE",
+        "XETRA": "XETR", "LSE": "XLON", "TSX": "XTSE", "SIX": "XSWX",
+    }
+
+    @classmethod
+    def mic(cls, exchange: str) -> str | None:
+        if exchange in cls.exchange_mics:
+            return cls.exchange_mics[exchange]
+        return exchange if re.fullmatch(r"[A-Z0-9]{4}", exchange) else None
+
+    @staticmethod
+    def _error(code) -> QuoteUnavailable:
+        if code in (401, "401"):
+            return QuoteUnavailable("Twelve Data rejected the API key. Check it in Settings.", stop=True)
+        if code in (429, "429"):
+            return QuoteUnavailable("Twelve Data's request limit was reached.", stop=True)
+        if code in (403, "403"):
+            return QuoteUnavailable("This quote may require different exchange coverage or a different plan.")
+        if code in (400, 404, "400", "404"):
+            return QuoteUnavailable("Twelve Data could not find a quote for this symbol and exchange.")
+        return QuoteUnavailable("Twelve Data did not return a usable response.", stop=True)
+
+    def _request(self, path: str, key: str, **params: str) -> dict:
+        query = urlencode({**params, "apikey": key, "format": "JSON"})
+        request = Request(f"{self.endpoint}/{path}?{query}", headers={
+            "Accept": "application/json", "User-Agent": "EuroPortfolio/0.1",
+        })
+        try:
+            with self.opener.open(request, timeout=8) as response:
+                body = response.read(self.max_response + 1)
+            if len(body) > self.max_response:
+                raise QuoteUnavailable("Twelve Data returned too much data.", stop=True)
+            data = json.loads(body, parse_float=Decimal)
+        except HTTPError as error:
+            raise self._error(error.code) from None
+        except (URLError, OSError, UnicodeError, ValueError):
+            raise QuoteUnavailable("Twelve Data could not be reached. Stored quotes are still available.", stop=True) from None
+        if not isinstance(data, dict):
+            raise QuoteUnavailable("Twelve Data returned an unexpected response.", stop=True)
+        if data.get("status") == "error":
+            raise self._error(data.get("code"))
+        return data
+
+    def quote(self, key: str, ticker: str, exchange: str, expected_currency: str | None) -> Price:
+        mic = self.mic(exchange)
+        if not mic or not re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{0,31}", ticker):
+            raise QuoteUnavailable("Use a ticker and an exchange code such as XNAS or XETR.")
+        data = self._request("quote", key, symbol=ticker, mic_code=mic, interval="1day", eod="false")
+        try:
+            if data["symbol"] != ticker or data["mic_code"] != mic:
+                raise QuoteUnavailable("The provider returned a different listing.")
+            if not isinstance(data["datetime"], str):
+                raise TypeError
+            observed = date.fromisoformat(data["datetime"][:10])
+            price = Price(ticker=ticker, exchange=exchange, date=observed, currency=data["currency"],
+                          price=data["close"], source="twelvedata")
+            if observed > date.today() or price.price <= 0:
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            raise QuoteUnavailable("The provider returned an invalid price, currency, or date.") from None
+        currencies = {"GBP", "GBX"}
+        if (
+            expected_currency and price.currency != expected_currency
+            and not {expected_currency, price.currency}.issubset(currencies)
+        ):
+            raise QuoteUnavailable("The quote currency differs from the holding's currency. Check the listing.")
+        return price
+
+    def rate(self, key: str, currency: str) -> Rate:
+        symbol = f"{currency}/EUR"
+        data = self._request("exchange_rate", key, symbol=symbol, dp="10")
+        try:
+            if data["symbol"] != symbol:
+                raise QuoteUnavailable("The provider returned a different currency pair.")
+            timestamp = data["timestamp"]
+            if not isinstance(timestamp, int) or timestamp <= 0 or timestamp > datetime.now().timestamp() + 300:
+                raise ValueError
+            observed = datetime.fromtimestamp(timestamp).date()
+            return Rate(date=observed, currency=currency, rate=data["rate"], source="twelvedata")
+        except (KeyError, ValueError, OverflowError, OSError):
+            raise QuoteUnavailable("The provider returned an invalid exchange rate or date.") from None

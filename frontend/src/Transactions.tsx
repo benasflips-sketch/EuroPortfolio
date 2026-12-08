@@ -152,7 +152,7 @@ function executionRateHint(draft: TransactionDraft, existing: Transaction | unde
   const instruction = `Enter euros per ${unit}.`
   const saved = existing?.date === draft.date && existing.currency === draft.currency && existing.fx_rate
   if (saved && existing) {
-    const sources: Record<string, string> = { execution: 'Execution override', manual: 'Manual cache override', ecb: 'ECB reference rate', demo: 'Demo rate', identity: 'Identity rate' }
+    const sources: Record<string, string> = { execution: 'Execution override', manual: 'Manual cache override', ecb: 'ECB reference rate', twelvedata: 'Twelve Data', demo: 'Demo rate', identity: 'Identity rate' }
     const source = sources[existing.fx_source ?? ''] ?? 'Saved execution rate'
     const effectiveDate = existing.fx_date ? ` · ${dateLabel(existing.fx_date, settings)}` : ''
     return `${instruction} ${source}${effectiveDate}. Enter a new value to correct this transaction’s rate.`
@@ -210,7 +210,7 @@ function TransactionFields({ draft, setDraft, existing, settings, stock }: {
           {textInput('exchange', 'Exchange', 32)}
           {textInput('name', 'Asset name', 200)}
           {textInput('isin', 'ISIN', 32)}
-          <small className="ledger-help ledger-field-wide">Enter a ticker or ISIN to identify the asset.</small>
+          <small className="ledger-help ledger-field-wide">Enter a ticker or ISIN. For automatic quotes, use the ticker and its exchange code, such as XNAS or XETR.</small>
         </>
       )}
       <label className="ledger-field">

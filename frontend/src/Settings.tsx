@@ -1,9 +1,9 @@
-import { ArrowDownToLine, ArrowUpRight, Database, Download, FileUp, FlaskConical, Globe, Plus, RefreshCw, SlidersHorizontal, Upload } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpRight, Database, Download, FileUp, FlaskConical, Globe, Plus, Radio, RefreshCw, SlidersHorizontal, Upload } from 'lucide-react'
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { api } from './api'
 import { dateLabel, money, number } from './format'
 import { isoToday, LedgerDialog, saveDownload } from './LedgerDialog'
-import { CURRENCIES, QUOTE_CURRENCIES, type PageProps, type Price, type Rate, type SettingsData } from './types'
+import { CURRENCIES, QUOTE_CURRENCIES, type MarketDataStatus, type PageProps, type Price, type Rate, type SettingsData } from './types'
 import './ledger.css'
 
 const LOCALES: Record<string, string> = {
@@ -63,6 +63,85 @@ function ErrorMessage({ text }: { text: string }) {
   return text ? <p className="ledger-error" role="alert">{text}</p> : null
 }
 
+function LiveMarketData({ data, workspace, refresh, notify }: PageProps) {
+  const [key, setKey] = useState('')
+  const { busy, error, run } = useSettingsAction()
+  const market = data.market_data
+  const checkedAt = market.checked_at && new Intl.DateTimeFormat(data.settings.number_locale, {
+    dateStyle: 'medium', timeStyle: 'short',
+  }).format(new Date(market.checked_at))
+
+  function connect(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void run('connect', async () => {
+      await api('/market-data/connection', workspace, { method: 'PUT', body: JSON.stringify({ api_key: key.trim() }) })
+      setKey('')
+      if (market.connected) await api('/market-data/refresh', workspace, { method: 'POST' })
+      await refresh()
+      notify('Twelve Data API key saved.')
+    })
+  }
+
+  function checkNow() {
+    void run('refresh', async () => {
+      const result = await api<MarketDataStatus & { cached: boolean }>('/market-data/refresh', workspace, { method: 'POST' })
+      await refresh()
+      if (result.cached) notify('Checked recently. Try again in about a minute.')
+    })
+  }
+
+  function disconnect() {
+    void run('disconnect', async () => {
+      await api('/market-data/connection', workspace, { method: 'DELETE' })
+      setKey('')
+      await refresh()
+      notify('Automatic market updates disconnected.')
+    })
+  }
+
+  return (
+    <SettingsPanel icon={<Radio size={19} />} title="Live market data" description="Refresh portfolio prices and FX rates through Twelve Data.">
+      {market.connected && (
+        <div className="ledger-settings-form market-data-status" aria-live="polite">
+          <strong>{checkedAt ? `Last checked ${checkedAt}` : 'API key saved'}</strong>
+          {checkedAt && <p className="ledger-help">
+            Saved {market.prices} {market.prices === 1 ? 'price' : 'prices'} and {market.rates} {market.rates === 1 ? 'FX rate' : 'FX rates'}.
+            {market.remaining > 0 && ` ${market.remaining} more will rotate into later checks.`}
+          </p>}
+          {checkedAt && !market.prices && !market.rates && !market.issues.length && (
+            <p className="ledger-help">Add a holding with a ticker and exchange to start tracking its price.</p>
+          )}
+          {market.issues.length > 0 && <ul className="market-data-issues ledger-help">
+            {market.issues.slice(0, 6).map((issue, index) => <li key={index}>{issue}</li>)}
+            {market.issues.length > 6 && <li>{market.issues.length - 6} more symbols need attention.</li>}
+          </ul>}
+          <div className="ledger-settings-actions">
+            <button type="button" className="button primary" disabled={Boolean(busy)} onClick={checkNow}>
+              <RefreshCw size={15} />{busy === 'refresh' ? 'Refreshing…' : 'Refresh quotes'}
+            </button>
+            <button type="button" className="button" disabled={Boolean(busy)} onClick={disconnect}>Disconnect</button>
+          </div>
+        </div>
+      )}
+      <form className={`ledger-settings-form${market.connected ? ' ledger-settings-divided' : ''}`} onSubmit={connect}>
+        <label className="ledger-field">
+          <span>Twelve Data API key</span>
+          <input type="password" autoComplete="off" autoCapitalize="none" spellCheck={false} required maxLength={128}
+            value={key} onChange={event => setKey(event.target.value)} />
+        </label>
+        <p className="ledger-help">While EuroPortfolio is open and visible, it checks about every five minutes. Exchange coverage and delay depend on your plan.</p>
+        <p className="ledger-help">The app stores your key locally and sends it to Twelve Data with each requested symbol or currency pair.</p>
+        <div className="ledger-settings-actions">
+          <button type="submit" className={market.connected ? 'button' : 'button primary'} disabled={!key.trim() || Boolean(busy)}>
+            {busy === 'connect' ? 'Saving…' : market.connected ? 'Update key' : 'Connect Twelve Data'}
+          </button>
+        </div>
+      </form>
+      <ErrorMessage text={error} />
+    </SettingsPanel>
+  )
+}
+
 function Preferences({ data, workspace, refresh, notify }: PageProps) {
   const [settings, setSettings] = useState(data.settings)
   const { busy, error, run } = useSettingsAction()
@@ -118,10 +197,10 @@ function Preferences({ data, workspace, refresh, notify }: PageProps) {
             </select>
           </label>
           <label className="ledger-field">
-            <span>FX data provider</span>
+            <span>Historical FX provider</span>
             <select value={settings.provider} onChange={event => update('provider', event.target.value as SettingsData['provider'])}>
               <option value="ecb">European Central Bank</option>
-              <option value="manual">Manual rates only</option>
+              <option value="manual">Manual history only</option>
             </select>
           </label>
           <label className="ledger-field">
@@ -263,7 +342,7 @@ function Prices({ data, workspace, refresh, notify }: PageProps) {
                 {rows.slice(0, priceLimit).map(row => (
                   <tr key={`${row.ticker}/${row.exchange}/${row.date}`}>
                     <td>{row.ticker}</td><td>{row.exchange || '—'}</td><td>{dateLabel(row.date, data.settings)}</td>
-                    <td>{money(row.price, row.currency, data.settings.number_locale, 4)}</td><td>{row.currency}</td><td>{row.source}</td>
+                    <td>{money(row.price, row.currency, data.settings.number_locale, 4)}</td><td>{row.currency}</td><td>{row.source === 'twelvedata' ? 'Twelve Data' : row.source}</td>
                     <td>
                       <button className="ledger-text-link" type="button" onClick={() => {
                         setQuote(row)
@@ -290,6 +369,7 @@ function blankRate(): Rate {
 
 function rateSourceLabel(source: Rate['source']) {
   if (source === 'ecb') return 'ECB'
+  if (source === 'twelvedata') return 'Twelve Data'
   if (source === 'manual') return 'Manual override'
   return source === 'demo' ? 'Fictional demo' : source
 }
@@ -481,10 +561,11 @@ export function Settings(props: PageProps) {
         <div><h1>Settings</h1><p>Configure your portfolio, market data and local backups.</p></div>
       </header>
       <div className="ledger-settings-grid">
+        {props.workspace === 'real' && <LiveMarketData {...props} />}
         <Preferences key={JSON.stringify(props.data.settings)} {...props} />
-        <Backup {...props} />
         <Prices {...props} />
         <Rates {...props} />
+        <Backup {...props} />
       </div>
     </div>
   )

@@ -14,8 +14,8 @@ A fresh installation opens an empty real portfolio in the light theme. Use the f
 - Track positions, cost basis, cash balances, daily change and contributions across EUR, USD, GBP, CHF, JPY, SEK, NOK, CAD and AUD. Enter UK trades and prices in pounds (GBP) or pence (GBX).
 - Review gross asset and currency P&L, realized and unrealized gains, and net P&L after fees. The dashboard charts historical price and currency effects and shows how those effects, dividends and fees add up to net portfolio P&L.
 - Use **Columns** in Holdings to show acquisition and current FX, local and reporting-currency returns, and P&L. Open a holding or expand its lot count to review purchase-level prices, exchange rates and valuations.
-- Review historical valuations, allocation, drawdown, dividends, time-weighted and money-weighted returns, and comparisons with a benchmark for which you supply prices.
-- Enter prices and FX rates manually and import prices in bulk. When the real portfolio needs currency conversion, the app checks for ECB rates in the background. You can also refresh rates from Settings. Saved prices and rates are available offline.
+- Review historical valuations, allocation, drawdown, dividends, time-weighted and money-weighted returns, and comparisons with a benchmark that has saved prices.
+- Connect Twelve Data to update stock prices and FX while the app is open. Enter or import prices manually and fetch historical ECB rates from Settings. Saved observations are available offline.
 - Use **Market charts** to view TradingView stock and FX charts. The chart loads when you select a symbol and ask to view it.
 - Switch between light and dark themes, change the reporting currency and display formats, choose FIFO or weighted-average accounting, and back up or restore your portfolio locally.
 
@@ -51,7 +51,11 @@ python3 desktop/macos/build_kit.py /absolute/path/EuroPortfolio-macOS-Developer-
 
 ### Market data
 
-TradingView charts show the provider’s available quotes. Exchanges can delay quotes. EuroPortfolio calculates valuations from prices entered in Settings or imported from CSV, and from saved ECB or manual exchange rates. Automatic market-price updates need a separate data feed whose terms permit using quotes in the calculations. [TradingView charting examples](https://github.com/tradingview/charting-library-examples)
+Open **Settings → Live market data** in the personal portfolio and enter a Twelve Data API key for your account. EuroPortfolio requests prices for open positions and the configured benchmark, plus EUR exchange rates for relevant currencies. Use the ticker and the exchange’s MIC code on trades, for example `AAPL` and `XNAS`.
+
+The app checks about every five minutes while visible. **Refresh quotes** checks on demand, subject to a short cooldown. Larger portfolios rotate through groups of up to eight observations to fit the provider’s per-minute allowance. Settings shows the time of the last check and which requests need attention. Exchange coverage, delays, and daily quotas depend on your Twelve Data plan. [Twelve Data API documentation](https://twelvedata.com/docs)
+
+The app keeps the latest observation per symbol or currency on each day. Current valuations and **After FX P&L** use those saved observations, with manual entries taking precedence on matching dates. ECB and manual data still supply historical FX, and you can import historical prices from CSV. Use **Market charts** for the separate TradingView display. [TradingView charting examples](https://github.com/tradingview/charting-library-examples)
 
 ## Development
 
@@ -97,15 +101,16 @@ The accounting engine replays the ledger and prices through the valuation date. 
 ## Privacy and limitations
 
 - EuroPortfolio runs as a single-user local service without mandatory accounts or telemetry. Keep it bound to loopback. The database, exported transactions and downloaded backups can contain private financial information.
-- Equity and ETF prices come from your entries or CSVs. The app can calculate historical performance only on dates with enough price and FX coverage. The 1D range uses daily closes, with no intraday feed.
+- The local database stores the optional Twelve Data API key separately from portfolio backups. Twelve Data receives the key and requested symbols or pairs for each update.
+- Historical performance requires enough saved price and FX observations. Valuation charts use one observation per day. Provider polling updates the latest observation on that date.
 - The ECB supplies working-day reference rates that can differ from a broker’s execution rates. The app can carry an eligible rate forward for up to seven calendar days and shows when an FX rate was carried forward. Calculations that still need a historical or current rate appear unavailable until the data is supplied.
-- Benchmark comparisons use uploaded price data converted to the reporting currency. Benchmark results are labeled as price returns. Use a price series with a consistent treatment of distributions.
+- Benchmark comparisons use saved price data converted to the reporting currency. Benchmark results are labeled as price returns. Use a price series with a consistent treatment of distributions.
 - Asset geography and sector use your ledger metadata. ETF look-through and jurisdiction-specific tax reporting are outside the current feature set. Portfolio calculations are for recordkeeping and analysis.
 
 ## Roadmap
 
 1. Add broker-specific import profiles and reusable column mappings.
-2. Add optional licensed market data providers with explicit provenance and coverage.
+2. Expand licensed market data coverage and historical price backfill.
 3. Add portable backup and migration verification across releases.
 4. Expand support for corporate actions and user-supplied total-return benchmarks.
 

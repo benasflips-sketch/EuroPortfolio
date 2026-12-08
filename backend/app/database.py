@@ -59,6 +59,14 @@ class Close(Base):
     payload: Mapped[dict] = mapped_column(JSON)
 
 
+class MarketConnection(Base):
+    __tablename__ = "market_connection"
+
+    workspace: Mapped[str] = mapped_column(String, primary_key=True)
+    revision: Mapped[str] = mapped_column(String)
+    api_key: Mapped[str] = mapped_column(String)
+
+
 class ExchangeRate(Base):
     __tablename__ = "rates"
 
@@ -143,8 +151,9 @@ def rate_key(record: dict) -> tuple[str, str, str]:
 
 
 def upsert_market_records(
-    session: Session, workspace: str, table: type[Close] | type[ExchangeRate], records: list
-) -> None:
+    session: Session, workspace: str, table: type[Close] | type[ExchangeRate], records: list,
+    *, preserve_prices: bool = False,
+) -> int:
     from sqlalchemy.dialects.sqlite import insert
 
     if table is Close:
@@ -152,6 +161,7 @@ def upsert_market_records(
     else:
         keys = ("workspace", "currency", "date", "source")
 
+    updated = 0
     for offset in range(0, len(records), 200):
         batch = records[offset:offset + 200]
         rows = [
@@ -161,9 +171,12 @@ def upsert_market_records(
             for record in batch
         ]
         statement = insert(table).values(rows)
-        session.execute(statement.on_conflict_do_update(
-            index_elements=keys, set_={"payload": statement.excluded.payload}
+        result = session.execute(statement.on_conflict_do_update(
+            index_elements=keys, set_={"payload": statement.excluded.payload},
+            where=Close.payload["source"].as_string() == "twelvedata" if preserve_prices else None,
         ))
+        updated += result.rowcount
+    return updated
 
 
 def snapshot(row: LedgerRow) -> dict[str, Any]:

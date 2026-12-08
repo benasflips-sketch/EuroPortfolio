@@ -3,6 +3,7 @@ import type { DecimalValue, Holding, SettingsData } from './types'
 
 const fxSources: Record<string, string> = {
   ecb: 'ECB',
+  twelvedata: 'Twelve Data',
   manual: 'Manual override',
   execution: 'Execution rate',
   stored: 'Stored execution rate',

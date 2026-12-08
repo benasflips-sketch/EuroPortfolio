@@ -5,6 +5,7 @@ import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -56,6 +57,120 @@ def test_default_is_empty_and_demo_is_isolated(client):
     response = client.post("/api/transactions?workspace=demo", json=DEPOSIT)
     assert response.status_code == 201
     assert portfolio(client)["transactions"] == []
+
+
+def test_market_refresh_updates_holdings_and_preserves_manual_inputs(tmp_path, monkeypatch):
+    from backend.app import market
+
+    today = date.today()
+    day = today.isoformat()
+    fake_key = "test-provider-key"
+    calls = []
+
+    class FixtureProvider(providers.TwelveDataProvider):
+        class FixtureOpener:
+            def open(self, request, timeout):
+                url = urlsplit(request.full_url)
+                query = parse_qs(url.query)
+                calls.append((url.path, query))
+                assert url.netloc == "api.twelvedata.com"
+                assert query["apikey"] == [fake_key]
+                assert timeout == 8
+                if url.path == "/quote":
+                    assert query["symbol"] == ["EXM"]
+                    assert query["mic_code"] == ["XNAS"]
+                    payload = {
+                        "symbol": "EXM", "mic_code": "XNAS", "datetime": day,
+                        "currency": "USD", "close": "110",
+                    }
+                else:
+                    assert url.path == "/exchange_rate" and query["symbol"] == ["USD/EUR"]
+                    payload = {"symbol": "USD/EUR", "rate": "0.85", "timestamp": int(datetime.now(UTC).timestamp())}
+                return BytesIO(json.dumps(payload).encode())
+
+        opener = FixtureOpener()
+
+    db_path = tmp_path / "market.sqlite3"
+    with TestClient(create_app(db_path, quote_provider=FixtureProvider()), base_url=API) as session:
+        assert session.post("/api/market-data/refresh").status_code == 409
+        assert session.post("/api/market-data/refresh?workspace=demo").status_code == 409
+        assert session.put("/api/market-data/connection?workspace=demo", json={"api_key": fake_key}).status_code == 409
+        assert session.put("/api/market-data/connection", json={"api_key": "invalid key"}).status_code == 422
+        connect = session.put("/api/market-data/connection", json={"api_key": fake_key})
+        assert connect.status_code == 200 and connect.json()["connected"]
+        assert fake_key not in connect.text
+        assert not calls
+
+        past = (today - timedelta(days=1)).isoformat()
+        buy = {
+            **BUY, "date": past, "currency": "USD", "quantity": "1", "price": "100",
+            "fee": "0", "exchange": "NASDAQ", "fx_rate": "1",
+        }
+        assert session.post("/api/transactions", json=buy).is_success
+        refresh = session.post("/api/market-data/refresh")
+        assert refresh.status_code == 200, refresh.text
+        assert refresh.json()["prices"] == refresh.json()["rates"] == 1
+        assert refresh.json()["issues"] == []
+        assert len(calls) == 2
+        cached = session.post("/api/market-data/refresh")
+        assert cached.json()["cached"] and len(calls) == 2
+
+        data = portfolio(session)
+        holding = data["holdings"][0]
+        assert holding["price_source"] == holding["current_fx_source"] == "twelvedata"
+        assert Decimal(holding["unrealized_pnl_before_fx"]) == Decimal(10)
+        assert Decimal(holding["unrealized"]) == Decimal("-6.5")
+        assert data["market_data"]["prices"] == 1
+        assert data["transactions"][0]["fx_rate"] == "1"
+        backup = session.get("/api/backup")
+        assert fake_key not in backup.text
+        assert backup.json()["prices"][0]["source"] == "twelvedata"
+        assert backup.json()["rates"][0]["source"] == "twelvedata"
+
+        assert session.put("/api/prices", json={
+            "ticker": "EXM", "exchange": "NASDAQ", "date": day, "currency": "USD", "price": "125",
+        }).is_success
+        assert session.put("/api/rates", json={"date": day, "currency": "USD", "rate": "0.8"}).is_success
+        monkeypatch.setattr(market, "MIN_REFRESH_INTERVAL", 0)
+        refresh = session.post("/api/market-data/refresh").json()
+        assert refresh["prices"] == 0 and refresh["rates"] == 1
+        holding = portfolio(session)["holdings"][0]
+        assert holding["price_source"] == holding["current_fx_source"] == "manual"
+        assert Decimal(holding["price"]) == Decimal(125)
+        assert Decimal(holding["unrealized"]) == Decimal(0)
+
+    with TestClient(create_app(db_path, quote_provider=FixtureProvider()), base_url=API) as session:
+        assert portfolio(session)["market_data"]["connected"]
+        assert session.delete("/api/market-data/connection").json()["connected"] is False
+        assert session.post("/api/market-data/refresh").status_code == 409
+        assert Decimal(portfolio(session)["holdings"][0]["price"]) == Decimal(125)
+
+
+def test_provider_rejects_mismatched_listings_and_keeps_api_keys_private(monkeypatch):
+    provider = providers.TwelveDataProvider()
+    key = "test-private-key"
+
+    def wrong_listing(*args, **kwargs):
+        return {
+            "symbol": "EXM", "mic_code": "XNYS", "currency": "USD",
+            "datetime": date.today().isoformat(), "close": "100",
+        }
+
+    with monkeypatch.context() as patch:
+        patch.setattr(provider, "_request", wrong_listing)
+        with pytest.raises(providers.QuoteUnavailable, match="different listing"):
+            provider.quote(key, "EXM", "XNAS", "USD")
+
+    class FixtureOpener:
+        def open(self, request, timeout):
+            payload = {"status": "error", "code": 401, "message": f"Rejected API key {key}"}
+            return BytesIO(json.dumps(payload).encode())
+
+    monkeypatch.setattr(provider, "opener", FixtureOpener())
+    with pytest.raises(providers.QuoteUnavailable, match="rejected the API key") as result:
+        provider.rate(key, "USD")
+    assert key not in str(result.value)
+    assert result.value.stop
 
 
 def test_same_day_order_and_undo_redo_survive_restart(tmp_path):
