@@ -260,6 +260,8 @@ class _Lot:
         currency = _subtract(current_value, at_entry_fx)
         gross = _subtract(current_value, self.gross_cost)
         net = _subtract(gross, self.fees)
+        net_before_fx = _subtract(asset, self.fees)
+        basis = _add(self.gross_cost, self.fees)
         return {
             "id": self.id, "date": self.date, "quantity": self.quantity, "currency": self.currency,
             "purchase_price": self.purchase_price, "gross_cost": self.gross_cost,
@@ -271,7 +273,8 @@ class _Lot:
             "local_return_pct": _ratio(_subtract(_scale(local, self.quantity), self.gross_local), self.gross_local),
             "asset_pnl": asset, "currency_pnl": currency, "gross_pnl": gross, "fees": self.fees,
             "net_pnl": net, "gross_return_pct": _ratio(gross, self.gross_cost),
-            "base_return_pct": _ratio(net, _add(self.gross_cost, self.fees)),
+            "base_return_pct": _ratio(net, basis),
+            "net_pnl_before_fx": net_before_fx, "base_return_before_fx_pct": _ratio(net_before_fx, basis),
         }
 
 
@@ -288,6 +291,7 @@ class _Position:
     average_gross: Decimal | None = ZERO
     average_fees: Decimal | None = ZERO
     realized: Decimal | None = ZERO
+    realized_before_fx: Decimal | None = ZERO
     realized_asset: Decimal | None = ZERO
     realized_fx: Decimal | None = ZERO
     realized_asset_pnl: Decimal | None = ZERO
@@ -385,6 +389,10 @@ class _Mark:
     @property
     def net(self):
         return _subtract(self.gross, self.fees)
+
+    @property
+    def net_before_fx(self):
+        return _subtract(self.asset, self.fees)
 
 
 def _at_entry_fx(market, lots, unit_price, currency, day, anchor=None):
@@ -489,7 +497,9 @@ class _Portfolio:
         position.realized_currency_pnl = _add(position.realized_currency_pnl, fx)
         position.realized_gross = _add(position.realized_gross, gross)
         position.trading_fees = _add(position.trading_fees, fee_base)
-        position.realized = _add(position.realized, _subtract(gross, _add(buy_fees, fee_base)))
+        realized_fees = _add(buy_fees, fee_base)
+        position.realized = _add(position.realized, _subtract(gross, realized_fees))
+        position.realized_before_fx = _add(position.realized_before_fx, _subtract(asset, realized_fees))
 
         # Existing consumers still receive the fee-inclusive decomposition.
         fee_at_entry = _ratio(_at_entry_fx(self.market, used, local_fee, currency, day, anchor), quantity)
@@ -595,7 +605,7 @@ class _Portfolio:
                 "dividends": position.dividends, "total_return": total_return,
                 "total_return_pct": _ratio(total_return, position.purchases),
                 "weight": _ratio(mark.value, snapshot["value"]),
-                "asset_effect": _add(position.realized_asset, _subtract(mark.asset, mark.fees)),
+                "asset_effect": _add(position.realized_asset, mark.net_before_fx),
                 "fx_effect": _add(position.realized_fx, mark.currency),
                 "gross_cost": mark.gross_cost, "acquisition_fx_rate": _ratio(local_gross, mark.gross_cost),
                 "current_fx_rate": current_fx.rate, "current_fx_date": current_fx.date,
@@ -607,6 +617,10 @@ class _Portfolio:
                 "net_pnl": _subtract(gross_pnl, position.trading_fees),
                 "gross_return_pct": _ratio(mark.gross, mark.gross_cost),
                 "base_return_pct": _ratio(mark.net, mark.basis),
+                "net_pnl_before_fx": _add(position.realized_before_fx, mark.net_before_fx),
+                "realized_pnl_before_fx": position.realized_before_fx,
+                "unrealized_pnl_before_fx": mark.net_before_fx,
+                "unrealized_return_before_fx_pct": _ratio(mark.net_before_fx, mark.basis),
                 "realized_asset_pnl": position.realized_asset_pnl,
                 "realized_currency_pnl": position.realized_currency_pnl,
                 "unrealized_asset_pnl": mark.asset, "unrealized_currency_pnl": mark.currency,
@@ -841,6 +855,8 @@ def _analyze(transactions, prices, rates, settings, as_of):
     details = book.detail(as_of, current)
     holdings = [row for row in details if row["quantity"]]
     total_return = _subtract(current["value"], book.net_contributions)
+    total_return_before_fx = _subtract(_add(current["asset_pnl"], book.dividends_before_fees), book.fees)
+    contribution_basis = book.net_contributions if book.net_contributions and book.net_contributions > ZERO else None
     prev_value = history[-2]["value"] if len(history) > 1 else None
     # Daily change requires observed closes, even if a stale quote is usable for the overview.
     observed_today = history[-1]["value"] if history else None
@@ -850,8 +866,7 @@ def _analyze(transactions, prices, rates, settings, as_of):
         "summary": {
             "value": current["value"], "net_contributions": book.net_contributions,
             "total_return": total_return,
-            "total_return_pct": _ratio(total_return, book.net_contributions) if book.net_contributions
-            and book.net_contributions > ZERO else None,
+            "total_return_pct": _ratio(total_return, contribution_basis),
             "daily_change": daily, "daily_change_pct": _ratio(daily, prev_value),
             "realized": current["realized"], "unrealized": current["unrealized"],
             "dividends": book.dividends, "cash": current["cash"],
@@ -869,6 +884,10 @@ def _analyze(transactions, prices, rates, settings, as_of):
             "cash_fx_pnl": cash_fx, "realized_pnl": current["realized"], "unrealized_pnl": current["unrealized"],
             "gross_pnl": _add(current["asset_pnl"], current["currency_pnl"]), "fees": book.fees,
             "dividends": book.dividends_before_fees, "net_pnl": total_return,
+            "net_pnl_before_fx": total_return_before_fx,
+            "net_pnl_before_fx_pct": _ratio(total_return_before_fx, contribution_basis),
+            "realized_pnl_before_fx": _add(*(row["realized_pnl_before_fx"] for row in details)),
+            "unrealized_pnl_before_fx": _add(*(row["unrealized_pnl_before_fx"] for row in details)),
         },
         "holdings": holdings, "asset_performance": details, "history": history,
         "allocation": _allocation(holdings, current["cash_breakdown"]),

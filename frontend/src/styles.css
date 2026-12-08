@@ -223,6 +223,9 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 .portfolio-breakdown dl > div + div { border-left: 1px solid var(--border); }
 .portfolio-breakdown dt { color: var(--faint); font-size: 11px; font-weight: 530; }
 .portfolio-breakdown dd { font-weight: 650; font-size: 15px; margin-top: 4px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.portfolio-breakdown .attribution-after-fx { margin-top: 9px; }
+.attribution-after-fx small { display: block; color: var(--faint); font-size: 11px; font-weight: 530; }
+.dashboard-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .pnl-freshness, .pnl-period { color: var(--muted); font-size: 11px; }
 .pnl-freshness { text-align: right; }
 .pnl-period { background: var(--surface); padding: 3px 7px; border-radius: 4px; font-weight: 600; }
@@ -274,6 +277,12 @@ dialog.modal::backdrop { background: #141a16a0; }
   :root { --sidebar-width: 192px; }
   .metric { padding-inline: 13px; }
 }
+@media (max-width: 1080px) {
+  .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dashboard-metrics .metric:nth-child(n+3) { border-top: 1px solid var(--border); }
+  .dashboard-metrics .metric:nth-child(odd) { border-left: 0; }
+  .dashboard-metrics .metric:last-child { grid-column: 1 / -1; }
+}
 @media (max-width: 940px) {
   .pnl-charts { grid-template-columns: minmax(0, 1fr); gap: 13px; }
 }
@@ -316,16 +325,20 @@ dialog.modal::backdrop { background: #141a16a0; }
   .demo-entry svg { width: 13px; }
   .chart-footer { gap: 7px 10px; padding-inline: 12px; }
   .holdings-overview-table { min-width: 0; }
-  .holdings-overview-table :is(th, td) { padding-inline: 7px; }
-  .holdings-overview-table :is(th, td):is(:first-child, :last-of-type) { padding-inline: 7px; }
+  .holdings-overview-table :is(th, td),
+  .holdings-overview-table :is(th, td):is(:first-child, :last-child) { padding-inline: 5px; }
+  .holdings-overview-table th { white-space: normal; }
   .holdings-overview-table :is(.overview-price, .overview-weight) { display: none; }
   .holdings-overview-table .asset-identity { gap: 6px; }
-  .holdings-overview-table .asset-identity :is(strong, small) { max-width: 24vw; overflow: hidden; text-overflow: ellipsis; }
+  .holdings-overview-table .asset-identity :is(strong, small) { max-width: 20vw; overflow: hidden; text-overflow: ellipsis; }
   .holdings-overview-table .asset-avatar { width: 24px; height: 24px; }
   .portfolio-breakdown dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .portfolio-breakdown dl > div:nth-child(n+3) { border-top: 1px solid var(--border); }
   .portfolio-breakdown dl > div:nth-child(4) { border-left: 1px solid var(--border); }
   .portfolio-breakdown dl > div:nth-child(odd) { border-left: 0; }
+}
+@media (max-width: 360px) {
+  .holdings-overview-table .asset-avatar { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }

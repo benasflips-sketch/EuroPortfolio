@@ -22,6 +22,20 @@ function Metric({ label, value, detail, detailTone = '' }: {
   </div>
 }
 
+function HoldingPnl({ amount, rate, currency, locale }: {
+  amount: DecimalValue
+  rate: DecimalValue
+  currency: string
+  locale: string
+}) {
+  return <td className={signedClass(amount)}>
+    {amount === null
+      ? <span aria-label="Required price or exchange rate unavailable" title="Required price or exchange rate unavailable">—</span>
+      : signedMoney(amount, currency, locale)}
+    {rate !== null && <small className="overview-pnl-detail">{signedPercent(rate, locale)}</small>}
+  </td>
+}
+
 function ValueChart({ data, period, setPeriod }: Pick<PageProps, 'data'> & {
   period: Period
   setPeriod: (period: Period) => void
@@ -156,10 +170,12 @@ export function Dashboard(props: PageProps) {
         <FlaskConical size={15} strokeWidth={1.7} /> Explore demo
       </button>}
     </section>
-    <dl className="panel metric-grid">
+    <dl className="panel metric-grid dashboard-metrics">
       <Metric label="Total portfolio value" value={moneyValue(summary.value)} detail="Investments and cash" />
       <Metric label="Net contributions" value={moneyValue(summary.net_contributions)} detail="Deposits less withdrawals" />
-      <Metric label="Net P&L" value={signedValue(pnl.net_pnl)} detailTone={signedClass(pnl.net_pnl)}
+      <Metric label="Net P&L" value={signedValue(pnl.net_pnl_before_fx)} detailTone={signedClass(pnl.net_pnl_before_fx)}
+        detail={chartNumber(pnl.net_pnl_before_fx_pct) === null ? 'Since inception' : `${signedPercent(pnl.net_pnl_before_fx_pct, locale)} all time`} />
+      <Metric label="After FX P&L" value={signedValue(pnl.net_pnl)} detailTone={signedClass(pnl.net_pnl)}
         detail={chartNumber(summary.total_return_pct) === null ? 'Since inception' : `${signedPercent(summary.total_return_pct, locale)} all time`} />
       <Metric label="Daily change" value={signedValue(summary.daily_change)}
         detail={dailyPercent === null ? 'Previous valuation required' : signedPercent(summary.daily_change_pct, locale)}
@@ -182,9 +198,8 @@ export function Dashboard(props: PageProps) {
         <table className="data-table holdings-overview-table">
           <thead><tr>
             <th>Asset</th><th className="overview-price">Market price</th><th>Market value</th>
-            <th scope="col" title="Unrealized gain or loss in the reporting currency, including buy fees">
-              True P&amp;L<small className="overview-pnl-detail">After FX · {currency}</small>
-            </th>
+            <th scope="col" title="Unrealized gain or loss at the purchase exchange rates, including buy fees">P&amp;L</th>
+            <th scope="col" title="Unrealized gain or loss including currency movements and buy fees">After FX P&amp;L</th>
             <th className="overview-weight">Weight</th>
           </tr></thead>
           <tbody>{top.map((row) => <tr key={row.holding_key}>
@@ -193,12 +208,8 @@ export function Dashboard(props: PageProps) {
               <span><strong>{row.ticker}</strong><small>{row.name || row.exchange}</small></span>
             </a></td>
             <td className="overview-price">{money(row.price, row.currency, locale)}</td><td>{moneyValue(row.value)}</td>
-            <td className={signedClass(row.unrealized)}>
-              {row.unrealized === null
-                ? <span aria-label="Price or exchange rate unavailable" title="Price or exchange rate unavailable">—</span>
-                : signedValue(row.unrealized)}
-              {row.base_return_pct !== null && <small className="overview-pnl-detail">{signedPercent(row.base_return_pct, locale)}</small>}
-            </td>
+            <HoldingPnl amount={row.unrealized_pnl_before_fx} rate={row.unrealized_return_before_fx_pct} currency={currency} locale={locale} />
+            <HoldingPnl amount={row.unrealized} rate={row.base_return_pct} currency={currency} locale={locale} />
             <td className="overview-weight">{percent(row.weight, locale, 1)}</td>
           </tr>)}</tbody>
         </table>
@@ -212,10 +223,14 @@ export function Dashboard(props: PageProps) {
       <dl>
         {([
           ['Asset P&L', pnl.asset_pnl, true], ['Currency P&L', pnl.currency_pnl, true],
-          ['Net realized P&L', pnl.realized_pnl, true], ['Net unrealized P&L', pnl.unrealized_pnl, true],
+          ['Net realized P&L', pnl.realized_pnl_before_fx, true, pnl.realized_pnl],
+          ['Net unrealized P&L', pnl.unrealized_pnl_before_fx, true, pnl.unrealized_pnl],
           ['Net dividends', summary.dividends, false], ['Cash balance', summary.cash, false],
-        ] as const).map(([label, amount, signed]) => <div key={label}>
+        ] as const).map(([label, amount, signed, afterFx]) => <div key={label}>
           <dt>{label}</dt><dd className={signed ? signedClass(amount) : ''}>{signed ? signedValue(amount) : moneyValue(amount)}</dd>
+          {afterFx !== undefined && <dd className="attribution-after-fx">
+            <small>After FX P&amp;L</small><span className={signedClass(afterFx)}>{signedValue(afterFx)}</span>
+          </dd>}
         </div>)}
       </dl>
     </section>

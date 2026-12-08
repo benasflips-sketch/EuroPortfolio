@@ -37,6 +37,20 @@ export function HoldingFxRate({
   )
 }
 
+export function PositionPnlValue({ value, returnPct, settings }: {
+  value: DecimalValue
+  returnPct?: DecimalValue
+  settings: SettingsData
+}) {
+  const { base_currency: base, number_locale: locale } = settings
+  return (
+    <span className={signedClass(value)}>
+      {signedMoney(value, base, locale)}
+      {returnPct != null && <small>{signedPercent(returnPct, locale)}</small>}
+    </span>
+  )
+}
+
 export function HoldingLots({ holding, settings }: { holding: Holding; settings: SettingsData }) {
   const { base_currency: base, number_locale: locale } = settings
 
@@ -44,19 +58,27 @@ export function HoldingLots({ holding, settings }: { holding: Holding; settings:
     <div className="table-scroll insights-dialog-table" tabIndex={0} role="region" aria-label="Acquisition lots">
       <table className="data-table insights-table insights-lots-table">
         <thead><tr>
-          <th scope="col">Acquired</th><th scope="col">Open quantity</th>
+          <th scope="col">Acquired</th>
+          <th scope="col" className="insights-pnl-column">P&amp;L</th>
+          <th scope="col" className="insights-pnl-column">After FX P&amp;L</th>
+          <th scope="col">Open quantity</th>
           <th scope="col">Buy price</th><th scope="col">Acquisition FX</th>
           <th scope="col">Gross cost ({base})</th><th scope="col">Current price</th>
           <th scope="col">Current FX</th><th scope="col">Value ({base})</th>
           <th scope="col">Local return</th><th scope="col">Asset P&L</th>
           <th scope="col">Currency P&L</th><th scope="col">Gross P&L</th>
-          <th scope="col">Fees</th><th scope="col">Net P&L</th>
-          <th scope="col">Gross base return</th><th scope="col">Net base return</th>
+          <th scope="col">Fees</th><th scope="col">Gross base return</th>
         </tr></thead>
         <tbody>
           {holding.lots.map(lot => (
             <tr key={lot.id}>
               <th scope="row">{dateLabel(lot.date, settings)}</th>
+              <td className="insights-pnl-column">
+                <PositionPnlValue value={lot.net_pnl_before_fx} returnPct={lot.base_return_before_fx_pct} settings={settings} />
+              </td>
+              <td className="insights-pnl-column">
+                <PositionPnlValue value={lot.net_pnl} returnPct={lot.base_return_pct} settings={settings} />
+              </td>
               <td>{number(lot.quantity, locale, 8)}</td>
               <td>{money(lot.purchase_price, lot.currency, locale, 4)}</td>
               <td>
@@ -76,9 +98,7 @@ export function HoldingLots({ holding, settings }: { holding: Holding; settings:
               <td className={signedClass(lot.currency_pnl)}>{signedMoney(lot.currency_pnl, base, locale)}</td>
               <td className={signedClass(lot.gross_pnl)}>{signedMoney(lot.gross_pnl, base, locale)}</td>
               <td>{money(lot.fees, base, locale)}</td>
-              <td className={signedClass(lot.net_pnl)}>{signedMoney(lot.net_pnl, base, locale)}</td>
               <td className={signedClass(lot.gross_return_pct)}>{signedPercent(lot.gross_return_pct, locale)}</td>
-              <td className={signedClass(lot.base_return_pct)}>{signedPercent(lot.base_return_pct, locale)}</td>
             </tr>
           ))}
         </tbody>

@@ -80,29 +80,30 @@ function PnLWaterfall({ data }: { data: Portfolio }) {
   const hasTransactions = data.transactions.some((transaction) => transaction.status === 'confirmed')
   return <section className="panel pnl-chart">
     <div className="panel-heading">
-      <div><h3 className="panel-title">Net P&amp;L waterfall</h3><p className="panel-subtitle">From price and FX movements to net profit or loss</p></div>
+      <div><h3 className="panel-title">P&amp;L waterfall</h3><p className="panel-subtitle">Price gains, dividends, fees and currency movements</p></div>
     </div>
     {!hasTransactions ? <p className="empty-state">The breakdown appears after you record a transaction.</p>
       : !steps.length ? <p className="empty-state">A complete breakdown requires prices and FX rates for each component.</p>
       : <>
-        <div className="pnl-plot pnl-waterfall" role="figure" aria-label="Portfolio net P&L waterfall">
+        <div className="pnl-plot pnl-waterfall" role="figure" aria-label="Portfolio Net P&L and After FX P&L waterfall">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={steps} margin={{ left: 0, right: 12, top: 10, bottom: 1 }}>
-              <CartesianGrid vertical={false} stroke="var(--border)" />
-              <YAxis width={60} tickLine={false} axisLine={false} tick={{ fill: 'var(--muted)', fontSize: 11 }}
+            <BarChart data={steps} layout="vertical" margin={{ left: 0, right: 19, top: 6, bottom: 1 }}>
+              <CartesianGrid horizontal={false} stroke="var(--border)" />
+              <XAxis type="number" tickLine={false} axisLine={false} tick={{ fill: 'var(--muted)', fontSize: 11 }}
                 tickFormatter={axisCurrency(currency, locale)} tickMargin={7} domain={['auto', 'auto']} />
-              <XAxis dataKey="label" tickMargin={7} tickLine={false} axisLine={false} interval={0}
-                tick={{ fill: 'var(--muted)', fontSize: 10 }} />
-              <ReferenceLine y={0} stroke="var(--border-strong)" />
+              <YAxis dataKey="label" type="category" width={95} tickMargin={8} tickLine={false} axisLine={false}
+                tick={{ fill: 'var(--muted)', fontSize: 11 }} />
+              <ReferenceLine x={0} stroke="var(--border-strong)" />
               <Tooltip cursor={{ fill: 'var(--surface)' }} isAnimationActive={false}
                 content={({ active, label }) => {
                   const step = active && steps.find((row) => row.label === label)
                   if (!step) return null
                   return <div className="chart-tooltip"><strong>{step.detail}</strong><div>{signedMoney(step.amount, currency, locale)}</div></div>
                 }} />
-              <Bar dataKey="bounds" maxBarSize={40} radius={2} isAnimationActive={false}>
-                {steps.map((step) => <Cell key={step.id} fill={step.id === 'net' ? 'var(--control-solid)'
-                  : step.change < 0 ? 'var(--pnl-bar-negative)' : 'var(--chart-primary)'} />)}
+              <Bar dataKey="bounds" maxBarSize={18} radius={2} isAnimationActive={false}>
+                {steps.map((step) => <Cell key={step.id} fill={step.id === 'after_fx' ? 'var(--control-solid)'
+                  : step.total ? 'var(--pnl-fx)'
+                    : step.change < 0 ? 'var(--pnl-bar-negative)' : 'var(--chart-primary)'} />)}
               </Bar>
             </BarChart>
           </ResponsiveContainer>

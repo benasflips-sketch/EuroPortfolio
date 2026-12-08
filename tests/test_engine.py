@@ -201,6 +201,9 @@ def test_cash_foreign_exchange_gain_is_separate_from_asset_profit():
     assert summary["cash_fx_effect"] == D(10)
     assert summary["cash_breakdown"][0]["balance"] == D(100)
     assert result["allocation"]["currency"] == [{"name": "USD", "value": D(90), "weight": D(1)}]
+    pnl = result["pnl"]
+    assert pnl["net_pnl_before_fx"] == pnl["net_pnl_before_fx_pct"] == D(0)
+    assert pnl["net_pnl"] == pnl["cash_fx_pnl"] == D(10)
 
 
 def test_empty_portfolio_returns_zero_balances_and_unavailable_returns():
@@ -338,6 +341,13 @@ def test_fifo_attribution_separates_commissions_dividends_and_cash_valuation():
     assert pnl["gross_pnl"] + pnl["dividends"] - pnl["fees"] == pnl["net_pnl"]
     assert pnl["net_pnl"] == value["summary"]["value"] - value["summary"]["net_contributions"]
     assert value["summary"]["net_contributions"] == D(331)
+    assert position["realized_pnl_before_fx"] == pnl["realized_pnl_before_fx"] == D("31.05")
+    assert position["unrealized_pnl_before_fx"] == pnl["unrealized_pnl_before_fx"] == D("31.4")
+    assert position["net_pnl_before_fx"] == D("62.45")
+    assert position["net_pnl_before_fx"] + position["currency_pnl"] == position["net_pnl"]
+    assert pnl["net_pnl_before_fx"] == D("68.45")
+    assert pnl["net_pnl_before_fx"] + pnl["currency_pnl"] == pnl["net_pnl"]
+    assert pnl["net_pnl_before_fx_pct"].quantize(D("0.000001")) == (D("68.45") / D(331)).quantize(D("0.000001"))
 
 
 def test_weighted_average_preserves_each_lot_and_commission_after_split_and_sale():
@@ -418,6 +428,8 @@ def test_weekend_cross_rate_uses_oldest_observation_and_never_uses_expired_fx():
     assert position["currency_pnl"] is None
     assert position["base_return_pct"] is None
     assert expired["pnl"]["net_pnl"] is None
+    assert position["unrealized_pnl_before_fx"] == expired["pnl"]["net_pnl_before_fx"] == D(24)
+    assert position["unrealized_return_before_fx_pct"] == D("0.30")
     assert "USD/CHF exchange rate" in expired["summary"]["missing"]
 
 
@@ -432,4 +444,43 @@ def test_missing_historical_fx_does_not_inherit_the_current_rate():
     assert lot["asset_pnl"] is None
     assert lot["currency_pnl"] is None
     assert lot["base_return_pct"] is None
+    assert lot["net_pnl_before_fx"] is None
+    assert lot["base_return_before_fx_pct"] is None
     assert "EXM acquisition exchange rate" in value["summary"]["missing"]
+
+
+def test_price_gain_can_be_fx_adjusted_loss_across_portfolio_holding_and_lot():
+    rows = [
+        event("deposit", currency="USD", amount="100", fx_rate="1"),
+        event("buy", currency="USD", quantity="1", price="100", fx_rate="1"),
+    ]
+    result = report(rows, [quote("2026-03-03", 110, "USD")], [rate("2026-03-03", "0.85")])
+    pnl = result["pnl"]
+    holding = result["holdings"][0]
+    lot = holding["lots"][0]
+    assert pnl["net_pnl_before_fx"] == holding["unrealized_pnl_before_fx"] == lot["net_pnl_before_fx"] == D(10)
+    assert pnl["net_pnl_before_fx_pct"] == holding["unrealized_return_before_fx_pct"] == D("0.10")
+    assert lot["base_return_before_fx_pct"] == D("0.10")
+    assert pnl["net_pnl"] == holding["unrealized"] == lot["net_pnl"] == D("-6.50")
+    assert result["summary"]["total_return_pct"] == holding["base_return_pct"] == lot["base_return_pct"] == D("-0.065")
+
+
+def test_closed_fixed_fx_pnl_uses_actual_sale_fee_and_survives_unknown_open_lot():
+    closed = [
+        event("deposit", currency="USD", amount="101", fx_rate="1"),
+        event("buy", currency="USD", quantity="1", price="100", fee="1", fx_rate="1"),
+        event("sell", "2026-03-03", currency="USD", quantity="1", price="110", fee="2", fx_rate="0.85"),
+    ]
+    result = report(closed, rates=[rate("2026-03-03", "0.85")])
+    assert not result["holdings"]
+    closed_holding = result["asset_performance"][0]
+    assert closed_holding["realized_pnl_before_fx"] == closed_holding["net_pnl_before_fx"] == D("7.30")
+    assert closed_holding["realized"] == result["pnl"]["net_pnl"] == D("-9.20")
+    assert result["pnl"]["realized_pnl_before_fx"] == result["pnl"]["net_pnl_before_fx"] == D("7.30")
+
+    reopened = [*closed, event("buy", "2026-03-04", currency="USD", quantity="1", price="110", fee="1")]
+    result = report(reopened, [quote("2026-03-04", 120, "USD")], day="2026-03-04")
+    holding = result["holdings"][0]
+    assert holding["realized_pnl_before_fx"] == result["pnl"]["realized_pnl_before_fx"] == D("7.30")
+    assert holding["unrealized_pnl_before_fx"] is None
+    assert holding["net_pnl_before_fx"] is None

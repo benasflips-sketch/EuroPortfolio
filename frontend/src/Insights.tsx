@@ -6,7 +6,7 @@ import {
   Tooltip, XAxis, YAxis,
 } from 'recharts'
 import { CHART_COLORS, chartNumber, dateLabel, money, number, percent, signedClass, signedMoney, signedPercent } from './format'
-import { HoldingFxRate, HoldingLots } from './HoldingLots'
+import { HoldingFxRate, HoldingLots, PositionPnlValue } from './HoldingLots'
 import type { PageProps } from './types'
 import './insights.css'
 
@@ -42,13 +42,14 @@ const tooltipStyle = {
 }
 
 const holdingColumns = {
+  unrealized: 'Open P&L and After FX P&L',
   value: 'Market value',
   currency: 'Trading currency',
   gross_cost: 'Acquisition cost (gross)',
   local_return_pct: 'Local return',
   asset_pnl: 'Asset P&L',
   currency_pnl: 'Currency P&L',
-  net_pnl: 'Net trading P&L',
+  net_pnl: 'Lifetime P&L comparison',
   base_return_pct: 'Net base return',
   acquisition_fx_rate: 'Acquisition FX rate',
   current_fx_rate: 'Current FX rate',
@@ -56,8 +57,7 @@ const holdingColumns = {
   average_price: 'Avg. acquisition price',
   cost_basis: 'Cost basis incl. buy fees',
   price: 'Last price',
-  realized: 'Realized P&L',
-  unrealized: 'Unrealized P&L',
+  realized: 'Realized P&L comparison',
   total_return: 'Total return incl. dividends',
   gross_return_pct: 'Gross base return',
   fees: 'Trading fees',
@@ -66,18 +66,31 @@ const holdingColumns = {
 } as const
 
 type HoldingColumn = keyof typeof holdingColumns
+type ComparisonColumn = 'unrealized' | 'realized' | 'net_pnl'
+
+const comparisonContexts: Record<ComparisonColumn, string | undefined> = {
+  unrealized: undefined,
+  realized: 'Realized',
+  net_pnl: 'Lifetime trading',
+}
 
 const columnOrder = Object.keys(holdingColumns) as HoldingColumn[]
 const defaultHoldingColumns: HoldingColumn[] = [
-  'value', 'currency', 'gross_cost', 'local_return_pct', 'asset_pnl', 'currency_pnl',
-  'net_pnl', 'base_return_pct', 'quantity', 'weight',
+  'unrealized', 'value', 'currency', 'gross_cost', 'local_return_pct', 'asset_pnl', 'currency_pnl', 'quantity', 'weight',
 ]
-const holdingColumnsStorage = 'europortfolio-holdings-columns-v1'
+const legacyHoldingColumnsStorage = 'europortfolio-holdings-columns-v1'
+const holdingColumnsStorage = 'europortfolio-holdings-columns-v2'
+
+function isComparisonColumn(column: HoldingColumn): column is ComparisonColumn {
+  return column === 'unrealized' || column === 'realized' || column === 'net_pnl'
+}
 
 function storedHoldingColumns() {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(holdingColumnsStorage) ?? 'null')
     if (Array.isArray(stored)) return columnOrder.filter(column => stored.includes(column))
+    const legacy: unknown = JSON.parse(localStorage.getItem(legacyHoldingColumnsStorage) ?? 'null')
+    if (Array.isArray(legacy)) return columnOrder.filter(column => column === 'unrealized' || legacy.includes(column))
   } catch {
     // The holdings table remains usable when browser storage is unavailable.
   }
@@ -194,6 +207,23 @@ function Statistic({ label, value, tone = '' }: { label: string; value: string; 
   )
 }
 
+function PnlStatistic({ label, before, after, profit }: {
+  label: string
+  before: string | null
+  after: string | null
+  profit: Format
+}) {
+  return (
+    <div className="panel insights-stat insights-pnl-stat">
+      <span>{label}</span>
+      <dl>
+        <div><dt>P&L</dt><dd className={signedClass(before)}>{profit(before)}</dd></div>
+        <div><dt>After FX P&L</dt><dd className={signedClass(after)}>{profit(after)}</dd></div>
+      </dl>
+    </div>
+  )
+}
+
 function AcquisitionRate({ holding, settings }: { holding: Holding; settings: Portfolio['settings'] }) {
   const lot = holding.lots.length === 1 ? holding.lots[0] : undefined
   const hasLotRates = holding.lots.length > 0 && holding.lots.every(item => item.acquisition_fx_rate != null)
@@ -220,11 +250,12 @@ function TradingBreakdown({ holding, profit }: { holding: Holding; profit: Forma
   const rows = [
     { label: 'Asset P&L', realized: holding.realized_asset_pnl, unrealized: holding.unrealized_asset_pnl, total: holding.asset_pnl },
     { label: 'Currency P&L', realized: holding.realized_currency_pnl, unrealized: holding.unrealized_currency_pnl, total: holding.currency_pnl },
-    { label: 'Net trading P&L', realized: holding.realized, unrealized: holding.unrealized, total: holding.net_pnl },
+    { label: 'P&L', realized: holding.realized_pnl_before_fx, unrealized: holding.unrealized_pnl_before_fx, total: holding.net_pnl_before_fx },
+    { label: 'After FX P&L', realized: holding.realized, unrealized: holding.unrealized, total: holding.net_pnl },
   ]
   return (
     <section className="insights-holding-section">
-      <SectionTitle title="Trading P&L" detail="Asset and currency P&L are shown before commissions. Net trading P&L includes them." />
+      <SectionTitle title="Trading P&L" detail="P&L and After FX P&L include commissions. Asset and currency attribution is shown before fees." />
       <div className="table-scroll insights-dialog-table" tabIndex={0} role="region" aria-label="Trading P&L">
         <table className="data-table insights-table">
           <thead><tr>
@@ -281,14 +312,13 @@ function HoldingDialog({ holding, data, close }: { holding: Holding; data: Portf
         <div className="insights-dialog-stats">
           <Statistic label="Market value" value={cash(holding.value)} />
           <Statistic label="Acquisition cost (gross)" value={cash(holding.gross_cost)} />
-          <Statistic label="Net trading P&L" value={profit(holding.net_pnl)} tone={signedClass(holding.net_pnl)} />
+          <Statistic label="Quantity held" value={quantity(holding.quantity)} />
           <Statistic label="Portfolio weight" value={ratio(holding.weight)} />
         </div>
         <dl className="insights-holding-breakdown">
           <div><dt>Cost basis incl. buy fees</dt><dd>{cash(holding.cost_basis)}</dd></div>
           <div><dt>Trading fees</dt><dd>{cash(holding.fees)}</dd></div>
           <div><dt>Total return incl. dividends</dt><dd className={signedClass(holding.total_return)}>{profit(holding.total_return)}</dd></div>
-          <div><dt>Quantity held</dt><dd>{quantity(holding.quantity)}</dd></div>
           <div><dt>Last quote date</dt><dd>{holding.price_date ? date(holding.price_date) : '—'}</dd></div>
           {holding.lots.length > 0 && <>
             <div><dt>Acquisition FX rate</dt><dd><AcquisitionRate holding={holding} settings={data.settings} /></dd></div>
@@ -373,7 +403,7 @@ function holdingValues(
   holding: Holding,
   settings: Portfolio['settings'],
   { cash, date, localMoney, profit, quantity, ratio, signedRatio }: ReturnType<typeof formatters>,
-): Record<HoldingColumn, ReactNode> {
+): Record<Exclude<HoldingColumn, ComparisonColumn>, ReactNode> {
   const base = settings.base_currency
   const positionValue = holding.value == null
     ? <span className="insights-data-status">{holding.price == null ? 'Price unavailable' : 'FX unavailable'}</span>
@@ -385,7 +415,6 @@ function holdingValues(
     local_return_pct: <span className={signedClass(holding.local_return_pct)}>{signedRatio(holding.local_return_pct)}</span>,
     asset_pnl: <span className={signedClass(holding.asset_pnl)}>{profit(holding.asset_pnl)}</span>,
     currency_pnl: <span className={signedClass(holding.currency_pnl)}>{profit(holding.currency_pnl)}</span>,
-    net_pnl: <span className={signedClass(holding.net_pnl)}>{profit(holding.net_pnl)}</span>,
     base_return_pct: <span className={signedClass(holding.base_return_pct)}>{signedRatio(holding.base_return_pct)}</span>,
     acquisition_fx_rate: <AcquisitionRate holding={holding} settings={settings} />,
     current_fx_rate: <CurrentRate holding={holding} settings={settings} />,
@@ -400,8 +429,6 @@ function holdingValues(
         {holding.price_stale && <small>Prior quote</small>}
       </span>
     ),
-    realized: <span className={signedClass(holding.realized)}>{profit(holding.realized)}</span>,
-    unrealized: <span className={signedClass(holding.unrealized)}>{profit(holding.unrealized)}</span>,
     total_return: (
       <span className={signedClass(holding.total_return)}>
         {profit(holding.total_return)}<small>{signedRatio(holding.total_return_pct)}</small>
@@ -421,6 +448,7 @@ export function Holdings({ data }: PageProps) {
   const [pickedColumns, setPickedColumns] = useState(storedHoldingColumns)
   const [expanded, setExpanded] = useState<string[]>([])
   const columns = columnOrder.filter(column => pickedColumns.includes(column))
+  const columnCount = 1 + columns.length + columns.filter(isComparisonColumn).length
   useEffect(() => {
     function syncSelection() {
       setSelected(holdingFromLocation())
@@ -499,14 +527,14 @@ export function Holdings({ data }: PageProps) {
         <div><h1>Holdings</h1><p>Open positions, acquisition costs and current valuations.</p></div>
         <ColumnPicker columns={pickedColumns} onToggle={toggleColumn} onReset={() => setPickedColumns(defaultHoldingColumns)} />
       </header>
-      <div className="insights-stats">
+      <div className="insights-stats insights-position-stats">
         <Statistic label="Open positions" value={quantity(data.holdings.length)} />
-        <Statistic label="Unrealized P&L" value={profit(data.summary.unrealized)} tone={signedClass(data.summary.unrealized)} />
-        <Statistic label="Realized P&L" value={profit(data.summary.realized)} tone={signedClass(data.summary.realized)} />
+        <PnlStatistic label="Unrealized" before={data.pnl.unrealized_pnl_before_fx} after={data.pnl.unrealized_pnl} profit={profit} />
+        <PnlStatistic label="Realized" before={data.pnl.realized_pnl_before_fx} after={data.pnl.realized_pnl} profit={profit} />
       </div>
       <section className="panel insights-table-panel insights-position-panel">
         <div className="insights-panel-heading">
-          <SectionTitle title="Open positions" detail={`Values in ${base}. Trading P&L includes realized and unrealized gains and losses. Percentage returns apply to open lots.`} />
+          <SectionTitle title="Open positions" detail={`Values in ${base}. P&L uses acquisition FX. After FX P&L includes currency movements. Both include fees.`} />
           <label className="insights-search">
             <Search size={16} aria-hidden="true" />
             <input className="field" placeholder="Search holdings" aria-label="Search holdings" value={query} onChange={event => setQuery(event.target.value)} />
@@ -525,7 +553,16 @@ export function Holdings({ data }: PageProps) {
                 {sortableHeader('name', 'Asset')}
                 {columns.map(column => (
                   <Fragment key={column}>
-                    {column === 'value' || column === 'weight'
+                    {isComparisonColumn(column) ? (
+                      <>
+                        <th scope="col" className="insights-pnl-column">
+                          P&amp;L{comparisonContexts[column] && <small>{comparisonContexts[column]}</small>}
+                        </th>
+                        <th scope="col" className="insights-pnl-column">
+                          After FX P&amp;L{comparisonContexts[column] && <small>{comparisonContexts[column]}</small>}
+                        </th>
+                      </>
+                    ) : column === 'value' || column === 'weight'
                       ? sortableHeader(column, holdingColumns[column])
                       : <th scope="col">{holdingColumns[column]}</th>}
                   </Fragment>
@@ -534,6 +571,14 @@ export function Holdings({ data }: PageProps) {
               <tbody>
                 {holdings.map(holding => {
                   const cells = holdingValues(holding, data.settings, holdingFormat)
+                  const comparisons = {
+                    unrealized: [
+                      { value: holding.unrealized_pnl_before_fx, returnPct: holding.unrealized_return_before_fx_pct },
+                      { value: holding.unrealized, returnPct: holding.base_return_pct },
+                    ],
+                    realized: [{ value: holding.realized_pnl_before_fx }, { value: holding.realized }],
+                    net_pnl: [{ value: holding.net_pnl_before_fx }, { value: holding.net_pnl }],
+                  }
                   const lotsOpen = expanded.includes(holding.holding_key)
                   const lotsId = `holding-lots-${encodeURIComponent(holding.holding_key)}`
                   const lotCount = holding.lots.length
@@ -554,11 +599,19 @@ export function Holdings({ data }: PageProps) {
                             </button>
                           )}
                         </td>
-                        {columns.map(column => <td key={column}>{cells[column]}</td>)}
+                        {columns.map(column => isComparisonColumn(column)
+                          ? <Fragment key={column}>
+                            {comparisons[column].map((comparison, index) => (
+                              <td className="insights-pnl-column" key={index}>
+                                <PositionPnlValue {...comparison} settings={data.settings} />
+                              </td>
+                            ))}
+                          </Fragment>
+                          : <td key={column}>{cells[column]}</td>)}
                       </tr>
                       {lotCount > 1 && (
                         <tr id={lotsId} className="insights-expanded-row" hidden={!lotsOpen}>
-                          <td colSpan={columns.length + 1}>
+                          <td colSpan={columnCount}>
                             {lotsOpen && (
                               <div className="insights-row-lots">
                                 <HoldingLots holding={holding} settings={data.settings} />

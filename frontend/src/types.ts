@@ -82,8 +82,10 @@ export interface AcquisitionLot {
   gross_pnl: DecimalValue
   fees: DecimalValue
   net_pnl: DecimalValue
+  net_pnl_before_fx: DecimalValue
   gross_return_pct: DecimalValue
   base_return_pct: DecimalValue
+  base_return_before_fx_pct: DecimalValue
 }
 
 export interface Holding {
@@ -125,12 +127,16 @@ export interface Holding {
   gross_pnl: DecimalValue
   fees: DecimalValue
   net_pnl: DecimalValue
+  net_pnl_before_fx: DecimalValue
   gross_return_pct: DecimalValue
   base_return_pct: DecimalValue
   realized_asset_pnl: DecimalValue
   realized_currency_pnl: DecimalValue
+  realized_pnl_before_fx: DecimalValue
   unrealized_asset_pnl: DecimalValue
   unrealized_currency_pnl: DecimalValue
+  unrealized_pnl_before_fx: DecimalValue
+  unrealized_return_before_fx_pct: DecimalValue
   lots: AcquisitionLot[]
 }
 
@@ -185,11 +191,15 @@ export interface PortfolioPnL {
   currency_pnl: DecimalValue
   cash_fx_pnl: DecimalValue
   realized_pnl: DecimalValue
+  realized_pnl_before_fx: DecimalValue
   unrealized_pnl: DecimalValue
+  unrealized_pnl_before_fx: DecimalValue
   gross_pnl: DecimalValue
   fees: DecimalValue
   dividends: DecimalValue
   net_pnl: DecimalValue
+  net_pnl_before_fx: DecimalValue
+  net_pnl_before_fx_pct: DecimalValue
 }
 
 export interface Portfolio {
