@@ -1,6 +1,7 @@
 """Refresh the observations used by the local portfolio engine."""
 
 from datetime import UTC, datetime
+from math import ceil
 from threading import Lock
 from time import monotonic
 from uuid import uuid4
@@ -100,8 +101,9 @@ class MarketData:
             if connection is None:
                 raise MarketDisconnected("Enter a Twelve Data API key in Settings.")
             attempted_revision, attempted_at = self.last_attempt
-            if connection.revision == attempted_revision and monotonic() - attempted_at < MIN_REFRESH_INTERVAL:
-                return self.status(connection) | {"cached": True}
+            cooldown = MIN_REFRESH_INTERVAL - (monotonic() - attempted_at)
+            if connection.revision == attempted_revision and cooldown > 0:
+                return self.status(connection) | {"cached": True, "retry_after_s": ceil(cooldown)}
             revision, key = connection.revision, connection.api_key
             settings = book_settings(session.get(Book, "real"))
             transactions = [row.payload for row in database.ledger(session, "real")]

@@ -97,7 +97,7 @@ class TwelveDataProvider:
             return QuoteUnavailable("This quote may require different exchange coverage or a different plan.")
         if code in (400, 404, "400", "404"):
             return QuoteUnavailable("Twelve Data could not find a quote for this symbol and exchange.")
-        return QuoteUnavailable("Twelve Data did not return a usable response.", stop=True)
+        return QuoteUnavailable("Twelve Data did not return a usable response for this request.")
 
     def _request(self, path: str, key: str, **params: str) -> dict:
         query = urlencode({**params, "apikey": key, "format": "JSON"})
@@ -108,14 +108,16 @@ class TwelveDataProvider:
             with self.opener.open(request, timeout=8) as response:
                 body = response.read(self.max_response + 1)
             if len(body) > self.max_response:
-                raise QuoteUnavailable("Twelve Data returned too much data.", stop=True)
+                raise QuoteUnavailable("Twelve Data returned too much data for this request.")
             data = json.loads(body, parse_float=Decimal)
         except HTTPError as error:
             raise self._error(error.code) from None
-        except (URLError, OSError, UnicodeError, ValueError):
+        except (URLError, OSError):
             raise QuoteUnavailable("Twelve Data could not be reached. Stored quotes are still available.", stop=True) from None
+        except (UnicodeError, ValueError):
+            raise QuoteUnavailable("Twelve Data returned an unreadable response for this request.") from None
         if not isinstance(data, dict):
-            raise QuoteUnavailable("Twelve Data returned an unexpected response.", stop=True)
+            raise QuoteUnavailable("Twelve Data returned an unexpected response for this request.")
         if data.get("status") == "error":
             raise self._error(data.get("code"))
         return data

@@ -422,9 +422,14 @@ function holdingValues(
   { cash, date, localMoney, profit, quantity, ratio, signedRatio }: ReturnType<typeof formatters>,
 ): Record<Exclude<HoldingColumn, ComparisonColumn>, ReactNode> {
   const base = settings.base_currency
-  const positionValue = holding.value == null
-    ? <span className="insights-data-status">{holding.price == null ? 'Price unavailable' : 'FX unavailable'}</span>
-    : cash(holding.value)
+  const positionValue = holding.value != null ? cash(holding.value) : (
+    holding.price == null ? (
+      <>
+        <span className="insights-data-status">Price unavailable</span>
+        <small><a className="text-button" href={`#settings?quote=${encodeURIComponent(holding.holding_key)}`}>Enter market price</a></small>
+      </>
+    ) : <span className="insights-data-status">FX unavailable</span>
+  )
   return {
     value: positionValue,
     currency: holding.currency,
@@ -458,7 +463,7 @@ function holdingValues(
   }
 }
 
-export function Holdings({ data }: PageProps) {
+export function Holdings({ data, workspace }: PageProps) {
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<{ key: 'name' | 'value' | 'weight'; ascending: boolean }>({ key: 'value', ascending: false })
   const [selected, setSelected] = useState(holdingFromLocation)
@@ -498,6 +503,7 @@ export function Holdings({ data }: PageProps) {
     })
   const selectedHolding = data.holdings.find(holding => holding.holding_key === selected)
   const base = data.settings.base_currency
+  const hasMissingPrices = data.holdings.some(holding => holding.price === null)
   const hasMissingFx = holdings.some(holding => (
     (holding.price != null && holding.current_fx_rate == null)
     || holding.lots.some(lot => lot.acquisition_fx_rate == null || (lot.current_price != null && lot.current_fx_rate == null))
@@ -560,6 +566,14 @@ export function Holdings({ data }: PageProps) {
             <input className="field" placeholder="Search holdings" aria-label="Search holdings" value={query} onChange={event => setQuery(event.target.value)} />
           </label>
         </div>
+        {hasMissingPrices && workspace === 'real' && (
+          <div className="insights-data-note">
+            {data.market_data.connected
+              ? data.market_data.issues[0] ?? 'A holding needs a market quote before its value and P&L can appear.'
+              : 'Your trade is saved. Connect Twelve Data to fetch current prices, or enter a market price below.'}
+            <a href="#settings" className="text-button">{data.market_data.connected ? 'Check quote status' : 'Set up market updates'}</a>
+          </div>
+        )}
         {hasMissingFx && (
           <div className="insights-data-note">
             Some exchange rates are missing. Values and returns that require those rates stay blank.

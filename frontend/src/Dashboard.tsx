@@ -170,6 +170,7 @@ export function Dashboard(props: PageProps) {
   const { summary, settings, holdings, pnl } = data
   const { base_currency: currency, number_locale: locale } = settings
   const top = [...holdings].sort((a, b) => (chartNumber(b.value) ?? -Infinity) - (chartNumber(a.value) ?? -Infinity)).slice(0, 5)
+  const hasMissingMarketPrice = holdings.some(holding => holding.price === null)
   const signedValue = (value: DecimalValue) => signedMoney(value, currency, locale)
   const moneyValue = (value: DecimalValue) => money(value, currency, locale)
   const priorFxDate = [
@@ -199,7 +200,9 @@ export function Dashboard(props: PageProps) {
     </section>
     {summary.missing.length > 0 && <div className="valuation-alert" role="status">
       <CircleAlert size={18} /><div><strong>Valuation data is incomplete</strong><p>{summary.missing.slice(0, 3).join(' · ')}{summary.missing.length > 3 && ` · +${summary.missing.length - 3} more`}</p></div>
-      <a href="#settings" className="text-button">Manage data <ArrowRight size={15} /></a>
+      <a href={hasMissingMarketPrice ? '#holdings' : '#settings'} className="text-button">
+        {hasMissingMarketPrice ? 'Check prices' : 'Manage data'} <ArrowRight size={15} />
+      </a>
     </div>}
     <div className="panel dashboard-overview">
       <ValueChart data={data} period={period} setPeriod={setPeriod} />

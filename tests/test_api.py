@@ -114,6 +114,7 @@ def test_market_refresh_updates_holdings_and_preserves_manual_inputs(tmp_path, m
         assert len(calls) == 2
         cached = session.post("/api/market-data/refresh")
         assert cached.json()["cached"] and len(calls) == 2
+        assert 0 < cached.json()["retry_after_s"] <= market.MIN_REFRESH_INTERVAL
 
         data = portfolio(session)
         holding = data["holdings"][0]
@@ -171,6 +172,28 @@ def test_provider_rejects_mismatched_listings_and_keeps_api_keys_private(monkeyp
         provider.rate(key, "USD")
     assert key not in str(result.value)
     assert result.value.stop
+
+
+def test_price_refresh_continues_when_fx_response_is_unreadable(tmp_path):
+    class FixtureProvider(providers.TwelveDataProvider):
+        class FixtureOpener:
+            def open(self, request, timeout):
+                if urlsplit(request.full_url).path == "/exchange_rate":
+                    return BytesIO(b"Temporarily unavailable")
+                return BytesIO(json.dumps({
+                    "symbol": "EXM", "mic_code": "XAMS", "datetime": date.today().isoformat(),
+                    "currency": "USD", "close": "112",
+                }).encode())
+
+        opener = FixtureOpener()
+
+    with TestClient(create_app(tmp_path / "market.sqlite3", quote_provider=FixtureProvider()), base_url=API) as session:
+        assert session.post("/api/transactions", json={**BUY, "currency": "USD", "fx_rate": "0.9"}).is_success
+        assert session.put("/api/market-data/connection", json={"api_key": "test-key"}).is_success
+        result = session.post("/api/market-data/refresh").json()
+        assert (result["prices"], result["rates"]) == (1, 0)
+        assert result["issues"] == ["USD/EUR: Twelve Data returned an unreadable response for this request."]
+        assert Decimal(portfolio(session)["holdings"][0]["price"]) == 112
 
 
 def test_same_day_order_and_undo_redo_survive_restart(tmp_path):

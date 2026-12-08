@@ -197,12 +197,20 @@ export default function App() {
     let active = true
     let attemptedAt = 0
     let running = false
+    let retryTimer: number | undefined
     async function checkMarket() {
       if (document.visibilityState !== 'visible' || running || Date.now() - attemptedAt < MARKET_REFRESH_MS) return
       attemptedAt = Date.now()
       running = true
       try {
-        await api('/market-data/refresh', 'real', { method: 'POST' })
+        const result = await api<{ cached: boolean; retry_after_s?: number }>('/market-data/refresh', 'real', { method: 'POST' })
+        if (active && result.cached && result.retry_after_s) {
+          window.clearTimeout(retryTimer)
+          retryTimer = window.setTimeout(() => {
+            attemptedAt = 0
+            void checkMarket()
+          }, result.retry_after_s * 1000)
+        }
         if (active) await refresh()
       } catch {
         // A failed request leaves the previous local valuation on screen.
@@ -215,6 +223,7 @@ export default function App() {
     document.addEventListener('visibilitychange', checkMarket)
     return () => {
       active = false
+      window.clearTimeout(retryTimer)
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', checkMarket)
     }

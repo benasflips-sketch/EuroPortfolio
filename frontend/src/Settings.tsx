@@ -1,5 +1,5 @@
 import { ArrowDownToLine, ArrowUpRight, Database, Download, FileUp, FlaskConical, Globe, Plus, Radio, RefreshCw, SlidersHorizontal, Upload } from 'lucide-react'
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { api } from './api'
 import { dateLabel, money, number } from './format'
 import { isoToday, LedgerDialog, saveDownload } from './LedgerDialog'
@@ -231,7 +231,12 @@ function blankPrice(currency: Price['currency']): Price {
 }
 
 function Prices({ data, workspace, refresh, notify }: PageProps) {
-  const [quote, setQuote] = useState(() => blankPrice(data.settings.base_currency))
+  const requestedQuote = new URLSearchParams(window.location.hash.split('?', 2)[1]).get('quote')
+  const requestedHolding = data.holdings.find(holding => holding.holding_key === requestedQuote)
+  const requestedHoldingKey = requestedHolding?.holding_key
+  const [quote, setQuote] = useState(() => requestedHolding
+    ? { ...blankPrice(requestedHolding.currency), ticker: requestedHolding.ticker || requestedHolding.isin, exchange: requestedHolding.exchange }
+    : blankPrice(data.settings.base_currency))
   const [priceFile, setPriceFile] = useState<File | null>(null)
   const [fileVersion, setFileVersion] = useState(0)
   const { error, busy, run } = useSettingsAction()
@@ -241,6 +246,10 @@ function Prices({ data, workspace, refresh, notify }: PageProps) {
     `${item.ticker}:${item.exchange}`, { ticker: item.ticker, exchange: item.exchange, currency: item.currency },
   ])).entries()], [data.transactions])
   const assetKey = assets.some(([key]) => key === `${quote.ticker}:${quote.exchange}`) ? `${quote.ticker}:${quote.exchange}` : ''
+
+  useEffect(() => {
+    if (requestedHoldingKey) document.getElementById('manual-price')?.scrollIntoView({ block: 'center' })
+  }, [requestedHoldingKey])
 
   function update<Key extends keyof Price>(key: Key, value: Price[Key]) {
     setQuote(current => ({ ...current, [key]: value }))

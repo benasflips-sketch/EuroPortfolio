@@ -614,7 +614,12 @@ export function Transactions({ data, workspace, refresh, notify }: PageProps) {
           <form className="ledger-dialog-form" onSubmit={event => {
             event.preventDefault()
             const path = editor.id ? `/transactions/${encodeURIComponent(editor.id)}` : '/transactions'
-            void change(path, editor.id ? 'PUT' : 'POST', editor.id ? 'Transaction updated.' : 'Transaction added.', transactionPayload(editor.draft))
+            const payload = transactionPayload(editor.draft)
+            const hasMarketPrice = data.prices.some(price => price.ticker === (payload.ticker || payload.isin)
+              && price.exchange === payload.exchange && price.date <= data.summary.as_of)
+            const message = editor.id ? 'Transaction updated.' : payload.type === 'buy' && !hasMarketPrice
+              ? 'Purchase saved. Check Holdings for its market price.' : 'Transaction added.'
+            void change(path, editor.id ? 'PUT' : 'POST', message, payload)
           }}>
             <div className="ledger-dialog-body">
               {editor.stock && <p className="ledger-help ledger-stock-intro">Record a stock purchase you’ve already made.</p>}
