@@ -317,9 +317,13 @@ export function Dashboard(props: PageProps) {
             detail={cashNegative
               ? <>Purchases were paid from cash you never deposited. <button className="text-button metric-action" type="button" disabled={funding} onClick={fundPurchases}>Fix it</button></>
               : cashDetail || 'No cash held'} />
-          <Metric label="Total P&L" value={signedValue(pnl.net_pnl)} valueTone={signedClass(pnl.net_pnl)}
+          <Metric label="Total P&L" value={signedValue(pnl.net_pnl_before_fx)} valueTone={signedClass(pnl.net_pnl_before_fx)}
+            detail={chartNumber(pnl.net_pnl_before_fx_pct) === null
+              ? 'At purchase exchange rates'
+              : `${signedPercent(pnl.net_pnl_before_fx_pct, locale)} at purchase exchange rates`} />
+          <Metric label="After FX P&L" value={signedValue(pnl.net_pnl)} valueTone={signedClass(pnl.net_pnl)}
             detail={chartNumber(summary.total_return_pct) === null
-              ? `Before FX ${signedValue(pnl.net_pnl_before_fx)}`
+              ? 'Including currency moves'
               : `${signedPercent(summary.total_return_pct, locale)} on ${moneyValue(summary.net_contributions)} invested`} />
         </dl>
       </section>

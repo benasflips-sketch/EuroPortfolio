@@ -775,3 +775,29 @@ def test_new_money_flag_survives_csv_export_and_import(client):
     assert client.post("/api/transactions/import", json={"csv": csv}).json()["valid_count"] == 1
     assert portfolio(client)["transactions"][0]["external_cash"] is True
     assert client.post("/api/transactions/import/preview", json={"csv": csv}).json()["valid_count"] == 0
+
+
+def test_unfunded_foreign_buy_hides_currency_loss_until_funded(client):
+    # A USD buy paid from USD cash that was never deposited leaves a short USD balance.
+    # That short balance gains exactly what the stock loses on the currency, so the
+    # attribution shows almost no FX effect while the holding shows the full loss.
+    today = date.today().isoformat()
+    buy = BUY | {"ticker": "NVDA", "exchange": "XNAS", "currency": "USD", "quantity": "10", "price": "100",
+                 "fee": "0", "fx_rate": "0.95"}
+    assert client.post("/api/transactions", json=buy).is_success
+    assert client.put("/api/prices", json={
+        "ticker": "NVDA", "exchange": "XNAS", "date": today, "currency": "USD", "price": "100"}).is_success
+    assert client.put("/api/rates", json={"date": today, "currency": "USD", "rate": "0.85"}).is_success
+
+    def figures():
+        data = portfolio(client)
+        holding = data["holdings"][0]
+        return Decimal(holding["unrealized"]), Decimal(data["pnl"]["currency_pnl"])
+
+    holding_after_fx, currency_pnl = figures()
+    assert holding_after_fx == Decimal("-100")
+    assert currency_pnl == 0
+
+    assert client.post("/api/transactions/fund-purchases").json() == {"updated": 1}
+    holding_after_fx, currency_pnl = figures()
+    assert holding_after_fx == currency_pnl == Decimal("-100")

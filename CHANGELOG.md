@@ -2,8 +2,9 @@
 
 ## Unreleased
 
+- Explained a currency P&L mismatch: a foreign buy paid from cash never deposited leaves a negative foreign cash balance whose FX gain offsets the holding’s FX loss in attribution. Marking such buys as new money removes the offset.
 - Fixed cash going negative when buys were never funded: each buy or sell now says whether it used new money or cash in the portfolio, and a one-click fix marks existing unfunded buys as new money.
-- The dashboard summary now shows holdings, cash and total P&L separately; total portfolio value is holdings plus cash. Cash can be set to your broker’s balance with Adjust, recorded as an undoable deposit or withdrawal.
+- The dashboard summary now shows holdings, cash and total P&L separately; total portfolio value is holdings plus cash. Total P&L (at purchase exchange rates) and After FX P&L are both shown. Cash can be set to your broker’s balance with Adjust, recorded as an undoable deposit or withdrawal.
 - Restyled the interface after Apple’s system design: neutral greys, a single blue accent, larger and calmer typography, borderless cards, iOS-style segmented controls and inputs, and a refreshed blue app mark, in both light and dark themes.
 - Market prices now refresh on a schedule that follows each exchange’s trading hours: open listings update every one to a few minutes, closed ones get one closing-price fetch, FX updates every 15 minutes, and requests are paced to fit the free plan’s 800 daily credits.
 - Added stock search by name, ticker or ISIN when adding a transaction, filling in the listing EuroPortfolio tracks.
