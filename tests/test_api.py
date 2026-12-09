@@ -795,9 +795,9 @@ def test_unfunded_foreign_buy_hides_currency_loss_until_funded(client):
         return Decimal(holding["unrealized"]), Decimal(data["pnl"]["currency_pnl"])
 
     holding_after_fx, currency_pnl = figures()
-    assert holding_after_fx == Decimal("-100")
+    assert holding_after_fx == Decimal(-100)
     assert currency_pnl == 0
 
     assert client.post("/api/transactions/fund-purchases").json() == {"updated": 1}
     holding_after_fx, currency_pnl = figures()
-    assert holding_after_fx == currency_pnl == Decimal("-100")
+    assert holding_after_fx == currency_pnl == Decimal(-100)
