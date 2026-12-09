@@ -591,3 +591,67 @@
     padding-inline: 15px;
   }
 }
+
+.stock-search-box {
+  align-items: center;
+  color: var(--muted);
+  display: flex;
+  position: relative;
+}
+
+.stock-search-box svg {
+  left: 10px;
+  pointer-events: none;
+  position: absolute;
+}
+
+.ledger-field .stock-search-box input {
+  padding-left: 32px;
+  width: 100%;
+}
+
+.stock-search-results {
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  left: 0;
+  list-style: none;
+  margin: 4px 0 0;
+  max-height: 280px;
+  overflow: auto;
+  padding: 4px;
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: 5;
+}
+
+.stock-search-results li {
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+}
+
+.stock-search-results li.active {
+  background: var(--accent-soft);
+}
+
+.stock-search-results .stock-search-note {
+  color: var(--muted);
+  cursor: default;
+  font-size: 12px;
+}
+
+.stock-search-name {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.stock-search-meta {
+  color: var(--muted);
+  font-size: 12px;
+}

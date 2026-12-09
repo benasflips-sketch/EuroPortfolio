@@ -11,7 +11,7 @@ from threading import Lock
 from time import monotonic
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
@@ -49,6 +49,7 @@ from .providers import (
     ECBProvider,
     ExchangeRateProvider,
     ProviderUnavailable,
+    QuoteUnavailable,
     TwelveDataProvider,
 )
 from .schemas import (
@@ -68,6 +69,8 @@ from .schemas import (
 )
 from .stream import MarketStream
 
+SEARCH_CACHE_SECONDS = 24 * 60 * 60
+SEARCH_CACHE_SIZE = 256
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 DEV_PORTS = frozenset({3000, 5173, 8000, 8010})
 MAX_BODY_BYTES = 90_000_000
@@ -93,6 +96,8 @@ def create_app(
     exchange_provider = provider or ECBProvider()
     market = MarketData(db, quote_provider or TwelveDataProvider())
     stream = MarketStream(market)
+    search_cache: dict[tuple[str, str], tuple[float, list[dict]]] = {}
+    search_provider = market.provider
     refresh_lock = Lock()
     last_attempt = float("-inf")
     extra_hosts = {
@@ -353,6 +358,30 @@ def create_app(
             raise HTTPException(409, str(error)) from error
         except MarketRefreshBusy as error:
             raise HTTPException(429, str(error)) from error
+
+    @api.get("/market-data/search")
+    def search_listings(q: str = Query(min_length=1, max_length=64), workspace: Workspace = "real"):
+        require_real_market(workspace)
+        query = " ".join(q.split())
+        if not query:
+            raise HTTPException(422, "Enter a company name, ticker or ISIN.")
+        with db.session() as session:
+            connection = session.get(MarketConnection, workspace)
+            if connection is None:
+                raise HTTPException(409, "Connect a Twelve Data API key in Settings to search for stocks.")
+            revision, key = connection.revision, connection.api_key
+        cache_key = revision, query.casefold()
+        cached = search_cache.get(cache_key)
+        if cached and monotonic() - cached[0] < SEARCH_CACHE_SECONDS:
+            return cached[1]
+        try:
+            matches = search_provider.search(key, query)
+        except QuoteUnavailable as error:
+            raise HTTPException(502, str(error)) from error
+        if len(search_cache) >= SEARCH_CACHE_SIZE:
+            search_cache.pop(next(iter(search_cache)))
+        search_cache[cache_key] = monotonic(), matches
+        return matches
 
     @api.get("/market-data/stream")
     def stream_status(workspace: Workspace = "real"):

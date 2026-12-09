@@ -80,9 +80,10 @@ def test_market_refresh_updates_holdings_and_preserves_manual_inputs(tmp_path, m
                 assert timeout == 8
                 if url.path == "/quote":
                     assert query["symbol"] == ["EXM"]
-                    assert query["mic_code"] == ["XNAS"]
+                    # Twelve Data files Nasdaq stocks under a market tier such as XNGS.
+                    assert query["exchange"] == ["NASDAQ"] and "mic_code" not in query
                     payload = {
-                        "symbol": "EXM", "mic_code": "XNAS", "datetime": day,
+                        "symbol": "EXM", "mic_code": "XNGS", "datetime": day,
                         "currency": "USD", "close": "110",
                     }
                 else:
@@ -637,3 +638,74 @@ def test_incremental_rate_fetch_revalidates_recent_days_and_preserves_old_covera
     coverage = rate_coverage(coverage, prior_start, prior_end, now + timedelta(hours=1))
     assert pending_rate_range(coverage, first, end, now + timedelta(hours=2)) is None
     assert pending_rate_range(coverage, prior_start, prior_end, now) is None
+
+
+def test_nasdaq_market_tiers_are_the_same_venue(monkeypatch):
+    provider = providers.TwelveDataProvider()
+    sent = {}
+
+    def nasdaq_quote(path, key, **params):
+        sent.update(params)
+        return {"symbol": "NVDA", "mic_code": "XNGS", "currency": "USD",
+                "datetime": date.today().isoformat(), "close": "180.5"}
+
+    monkeypatch.setattr(provider, "_request", nasdaq_quote)
+    for exchange in ("XNAS", "XNGS", "NASDAQ"):
+        quote = provider.quote("key", "NVDA", exchange, "USD")
+        assert quote.price == Decimal("180.5") and quote.exchange == exchange
+        assert sent["exchange"] == "NASDAQ" and "mic_code" not in sent
+    with pytest.raises(providers.QuoteUnavailable, match="different listing"):
+        provider.quote("key", "NVDA", "XNYS", "USD")
+
+    target = ("NVDA", "XNGS", "USD")
+    assert stream._topic(target) == "NVDA:NASDAQ"
+    tick = {"event": "price", "symbol": "NVDA", "mic_code": "XNGS", "currency": "USD",
+            "price": Decimal(181), "timestamp": int(datetime.now().timestamp())}
+    for exchange in ("XNAS", "XNGS"):
+        assert stream._observation(tick, ("NVDA", exchange, "USD")).price == Decimal(181)
+
+
+def test_stock_search_returns_trackable_listings(tmp_path):
+    searches = []
+
+    class FixtureProvider(providers.TwelveDataProvider):
+        class FixtureOpener:
+            def open(self, request, timeout):
+                url = urlsplit(request.full_url)
+                query = parse_qs(url.query)
+                assert url.path == "/symbol_search"
+                searches.append(query["symbol"][0])
+                return BytesIO(json.dumps({"status": "ok", "data": [
+                    {"symbol": "NVDA", "instrument_name": "NVIDIA Corp", "exchange": "NASDAQ",
+                     "mic_code": "XNGS", "instrument_type": "Common Stock", "country": "United States",
+                     "currency": "USD"},
+                    {"symbol": "NVDA", "instrument_name": "NVIDIA Corp", "exchange": "NASDAQ",
+                     "mic_code": "XNGS", "currency": "USD"},
+                    {"symbol": "NVD", "instrument_name": "NVIDIA Corp", "exchange": "XETR",
+                     "mic_code": "XETR", "currency": "EUR"},
+                    {"symbol": "0R1I", "instrument_name": "NVIDIA Corp", "exchange": "LSE",
+                     "mic_code": "XLON", "currency": "GBp"},
+                    {"symbol": "NVDA", "instrument_name": "NVIDIA Corp", "exchange": "BVL",
+                     "mic_code": "XLIM", "currency": "PEN"},
+                    {"symbol": "bad ticker", "mic_code": "XNAS", "currency": "USD"},
+                    "not a listing",
+                ]}).encode())
+
+        opener = FixtureOpener()
+
+    with TestClient(create_app(tmp_path / "search.sqlite3", quote_provider=FixtureProvider()), base_url=API) as session:
+        assert session.get("/api/market-data/search", params={"q": "nvidia"}).status_code == 409
+        assert session.get("/api/market-data/search", params={"q": "nvidia", "workspace": "demo"}).status_code == 409
+        assert session.put("/api/market-data/connection", json={"api_key": "test-key"}).is_success
+        assert session.get("/api/market-data/search", params={"q": ""}).status_code == 422
+        result = session.get("/api/market-data/search", params={"q": "  nvidia "})
+        assert result.status_code == 200, result.text
+        assert [(row["ticker"], row["exchange"], row["currency"]) for row in result.json()] == [
+            ("NVDA", "XNGS", "USD"), ("NVD", "XETR", "EUR"), ("0R1I", "XLON", "GBX"),
+        ]
+        assert result.json()[0] == {
+            "ticker": "NVDA", "exchange": "XNGS", "currency": "USD", "name": "NVIDIA Corp",
+            "venue": "NASDAQ", "asset_type": "Common Stock", "country": "United States",
+        }
+        assert session.get("/api/market-data/search", params={"q": "NVIDIA"}).json() == result.json()
+        assert searches == ["nvidia"]

@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api, apiUrl } from './api'
 import { dateLabel, money, number } from './format'
 import { isoToday, LedgerDialog } from './LedgerDialog'
-import { QUOTE_CURRENCIES, type PageProps, type Transaction } from './types'
+import { StockSearch } from './StockSearch'
+import { QUOTE_CURRENCIES, type ListingMatch, type PageProps, type Transaction, type Workspace } from './types'
 import './ledger.css'
 
 type TransactionType = Transaction['type']
@@ -165,12 +166,14 @@ function executionRateHint(draft: TransactionDraft, existing: Transaction | unde
   return `${instruction} Leave blank to use an available historical rate for the trade date.`
 }
 
-function TransactionFields({ draft, setDraft, existing, settings, stock }: {
+function TransactionFields({ draft, setDraft, existing, settings, stock, workspace, search }: {
   draft: TransactionDraft
   setDraft: (value: TransactionDraft) => void
   existing?: Transaction
   settings: PageProps['data']['settings']
   stock?: boolean
+  workspace: Workspace
+  search: 'available' | 'disconnected' | 'off'
 }) {
   const update = <K extends keyof TransactionDraft>(key: K, value: TransactionDraft[K]) => setDraft({ ...draft, [key]: value })
   const isTrade = draft.type === 'buy' || draft.type === 'sell'
@@ -191,6 +194,16 @@ function TransactionFields({ draft, setDraft, existing, settings, stock }: {
       <input value={draft[key]} maxLength={maxLength} onChange={event => update(key, event.target.value)} />
     </label>
   )
+  const applyListing = (listing: ListingMatch) => setDraft({
+    ...draft,
+    ticker: listing.ticker,
+    exchange: listing.exchange,
+    name: listing.name || draft.name,
+    currency: listing.currency,
+    asset_type: listing.asset_type || draft.asset_type,
+    country: listing.country || draft.country,
+    ...(listing.currency === draft.currency ? {} : { fx_rate: null, fx_units_per_eur: null }),
+  })
   return (
     <div className="ledger-fields">
       <label className="ledger-field">
@@ -206,6 +219,12 @@ function TransactionFields({ draft, setDraft, existing, settings, stock }: {
         <input type="date" value={draft.date} required max={isDividend && draft.status === 'estimated' ? undefined : isoToday()}
           onChange={event => setDraft({ ...draft, date: event.target.value, fx_rate: null, fx_units_per_eur: null })} />
       </label>
+      {isAsset && search === 'available' && <StockSearch workspace={workspace} onSelect={applyListing} />}
+      {isAsset && search === 'disconnected' && (
+        <p className="ledger-help ledger-field-wide">
+          To search stocks by name and track their prices, <a href="#settings">connect Twelve Data in Settings</a>.
+        </p>
+      )}
       {isAsset && (
         <>
           {textInput('ticker', 'Ticker', 32)}
@@ -629,6 +648,8 @@ export function Transactions({ data, workspace, refresh, notify }: PageProps) {
                 existing={transactions.find(transaction => transaction.id === editor.id)}
                 settings={settings}
                 stock={editor.stock}
+                workspace={workspace}
+                search={workspace !== 'real' ? 'off' : data.market_data?.connected ? 'available' : 'disconnected'}
               />
               {error && <p className="ledger-error" role="alert">{error}</p>}
             </div>

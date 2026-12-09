@@ -33,7 +33,7 @@ def _topic(target: Target) -> str:
     ticker, exchange, _ = target
     if not exchange:
         return f"{ticker}/EUR"
-    mic = TwelveDataProvider.mic(exchange)
+    mic = TwelveDataProvider.venue(exchange)
     venue = next((name for name, code in TwelveDataProvider.exchange_mics.items() if code == mic), mic)
     return f"{ticker}:{venue}"
 
@@ -52,7 +52,7 @@ def _observation(event: dict, target: Target) -> Price | Rate | None:
             return Rate(date=day, currency=ticker, rate=event["price"], source="twelvedata", observed_at=timestamp)
         reported_venue = event.get("mic_code") or event.get("exchange")
         if not isinstance(reported_venue, str) or (
-            TwelveDataProvider.mic(reported_venue.upper()) != TwelveDataProvider.mic(exchange)
+            TwelveDataProvider.venue(reported_venue.upper()) != TwelveDataProvider.venue(exchange)
         ):
             return None
         quote = Price(ticker=ticker, exchange=exchange, date=day, currency=event["currency"],

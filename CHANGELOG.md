@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added stock search by name, ticker or ISIN when adding a transaction, filling in the listing EuroPortfolio tracks.
+- Fixed Nasdaq quotes showing “Price unavailable”: Twelve Data files Nasdaq stocks under market-tier MICs such as XNGS.
 - Added a local multi-currency ledger with transaction editing, undo and redo, and CSV import and export.
 - Added FIFO and weighted-average accounting, FX decomposition, historical valuation, and portfolio returns.
 - Added the dashboard, holdings, analytics, dividends, and settings views.

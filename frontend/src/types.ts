@@ -281,3 +281,13 @@ export interface PageProps {
   setWorkspace: (workspace: Workspace) => void
   notify: (message: string) => void
 }
+
+export interface ListingMatch {
+  ticker: string
+  exchange: string
+  currency: QuoteCurrency
+  name: string
+  venue: string
+  asset_type: string
+  country: string
+}

@@ -38,6 +38,9 @@ const chartVenues: Record<string, string> = {
   NASDAQ: 'NASDAQ',
   NYSE: 'NYSE',
   XNAS: 'NASDAQ',
+  XNGS: 'NASDAQ',
+  XNMS: 'NASDAQ',
+  XNCM: 'NASDAQ',
   XNYS: 'NYSE',
 }
 

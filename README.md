@@ -51,7 +51,7 @@ python3 desktop/macos/build_kit.py /absolute/path/EuroPortfolio-macOS-Developer-
 
 ### Market data
 
-Open **Settings → Live market data** in the personal portfolio and enter a Twelve Data API key for your account. EuroPortfolio requests prices for open positions and the configured benchmark, plus EUR exchange rates for relevant currencies. Use the ticker and the exchange’s MIC code on trades, for example `AAPL` and `XNAS`.
+Open **Settings → Live market data** in the personal portfolio and enter a Twelve Data API key for your account. EuroPortfolio requests prices for open positions and the configured benchmark, plus EUR exchange rates for relevant currencies. When adding a stock, type a company name, ticker or ISIN in **Find stock or ETF** and pick a listing: EuroPortfolio fills in the ticker, exchange, currency and name it tracks, and you enter the trade details. You can still type the ticker and the exchange’s MIC code yourself, for example `AAPL` and `XNAS`. Nasdaq market tiers (`XNAS`, `XNGS`, `XNMS`, `XNCM`) are treated as one venue.
 
 Enable **Stream live quotes** in **Settings → Live market data** if your key supports Twelve Data WebSockets. The local service stays subscribed while EuroPortfolio is running, including when its window is in the background. The dashboard reads new prices and FX rates every few seconds while visible. Settings shows whether it is receiving quotes, waiting for quotes, or using periodic refresh. Exchanges can be closed or quotes delayed depending on your plan. [Twelve Data API documentation](https://twelvedata.com/docs)
 

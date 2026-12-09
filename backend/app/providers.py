@@ -11,7 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
-from .schemas import CURRENCIES, Price, Rate
+from .schemas import CURRENCIES, Price, Rate, _currency_code
 
 
 class ProviderUnavailable(RuntimeError):
@@ -81,11 +81,29 @@ class TwelveDataProvider:
         "XETRA": "XETR", "LSE": "XLON", "TSX": "XTSE", "SIX": "XSWX",
     }
 
+    # Twelve Data files Nasdaq listings under their market tier (Global Select, Global Market,
+    # Capital Market), while brokers and users usually write the operating MIC XNAS.
+    nasdaq_mics: ClassVar[frozenset[str]] = frozenset({"XNAS", "XNGS", "XNMS", "XNCM"})
+    search_limit = 20
+
     @classmethod
     def mic(cls, exchange: str) -> str | None:
         if exchange in cls.exchange_mics:
             return cls.exchange_mics[exchange]
         return exchange if re.fullmatch(r"[A-Z0-9]{4}", exchange) else None
+
+    @classmethod
+    def venue(cls, exchange: str) -> str | None:
+        """The MIC that identifies a trading venue, treating Nasdaq market tiers as one venue."""
+        mic = cls.mic(exchange)
+        return "XNAS" if mic in cls.nasdaq_mics else mic
+
+    @classmethod
+    def venue_params(cls, exchange: str) -> dict[str, str]:
+        venue = cls.venue(exchange)
+        if venue == "XNAS":
+            return {"exchange": "NASDAQ"}
+        return {"mic_code": venue} if venue else {}
 
     @staticmethod
     def valid_ticker(ticker: str) -> bool:
@@ -127,12 +145,13 @@ class TwelveDataProvider:
         return data
 
     def quote(self, key: str, ticker: str, exchange: str, expected_currency: str | None) -> Price:
-        mic = self.mic(exchange)
-        if not mic or not self.valid_ticker(ticker):
+        venue = self.venue(exchange)
+        if not venue or not self.valid_ticker(ticker):
             raise QuoteUnavailable("Use a ticker and an exchange code such as XNAS or XETR.")
-        data = self._request("quote", key, symbol=ticker, mic_code=mic, interval="1day", eod="false")
+        data = self._request("quote", key, symbol=ticker, interval="1day", eod="false", **self.venue_params(exchange))
         try:
-            if data["symbol"] != ticker or data["mic_code"] != mic:
+            if (data["symbol"] != ticker or not isinstance(data["mic_code"], str)
+                    or self.venue(data["mic_code"]) != venue):
                 raise QuoteUnavailable("The provider returned a different listing.")
             if not isinstance(data["datetime"], str):
                 raise TypeError
@@ -164,3 +183,32 @@ class TwelveDataProvider:
             return Rate(date=observed, currency=currency, rate=data["rate"], source="twelvedata", observed_at=timestamp)
         except (KeyError, ValueError, OverflowError, OSError):
             raise QuoteUnavailable("The provider returned an invalid exchange rate or date.") from None
+
+    def search(self, key: str, query: str) -> list[dict]:
+        """Listings matching a name, ticker or ISIN that EuroPortfolio can price and value."""
+        data = self._request("symbol_search", key, symbol=query, outputsize=str(self.search_limit))
+        rows = data.get("data")
+        if not isinstance(rows, list):
+            raise QuoteUnavailable("Twelve Data returned an unexpected search response.")
+        supported = {*CURRENCIES, "GBX"}
+        matches, seen = [], set()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            ticker, mic, currency = row.get("symbol"), row.get("mic_code"), row.get("currency")
+            if not all(isinstance(value, str) for value in (ticker, mic, currency)):
+                continue
+            ticker, mic, currency = ticker.strip().upper(), mic.strip().upper(), _currency_code(currency)
+            if not self.valid_ticker(ticker) or not re.fullmatch(r"[A-Z0-9]{4}", mic) or currency not in supported:
+                continue
+            if (ticker, mic) in seen:
+                continue
+            seen.add((ticker, mic))
+            text = {field: value.strip()[:limit] if isinstance(value := row.get(field), str) else ""
+                    for field, limit in (("instrument_name", 200), ("exchange", 64),
+                                         ("instrument_type", 100), ("country", 100))}
+            matches.append({
+                "ticker": ticker, "exchange": mic, "currency": currency, "name": text["instrument_name"],
+                "venue": text["exchange"], "asset_type": text["instrument_type"], "country": text["country"],
+            })
+        return matches
