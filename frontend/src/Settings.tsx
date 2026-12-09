@@ -63,6 +63,11 @@ function ErrorMessage({ text }: { text: string }) {
   return text ? <p className="ledger-error" role="alert">{text}</p> : null
 }
 
+function updateInterval(seconds: number) {
+  const minutes = Math.round(seconds / 60)
+  return minutes <= 1 ? 'minute' : `${minutes} minutes`
+}
+
 function LiveMarketData({ data, workspace, refresh, notify }: PageProps) {
   const [key, setKey] = useState('')
   const [pendingStream, setPendingStream] = useState<boolean | null>(null)
@@ -140,7 +145,11 @@ function LiveMarketData({ data, workspace, refresh, notify }: PageProps) {
           <strong>{checkedAt ? `Last checked ${checkedAt}` : 'API key saved'}</strong>
           {checkedAt && <p className="ledger-help">
             Saved {market.prices} {market.prices === 1 ? 'price' : 'prices'} and {market.rates} {market.rates === 1 ? 'FX rate' : 'FX rates'}.
-            {market.remaining > 0 && ` ${market.remaining} more will rotate into later checks.`}
+            {market.remaining > 0 && ` ${market.remaining} more will follow in the next checks.`}
+          </p>}
+          {market.interval_s != null && <p className="ledger-help">
+            While an exchange is open, its prices update about every {updateInterval(market.interval_s)}; FX rates every 15 minutes.
+            {' '}{market.credits_used} of {market.daily_credits} daily Twelve Data credits used today.
           </p>}
           {checkedAt && !market.prices && !market.rates && !market.issues.length && (
             <p className="ledger-help">Add a holding with a ticker and exchange to start tracking its price.</p>
@@ -163,7 +172,7 @@ function LiveMarketData({ data, workspace, refresh, notify }: PageProps) {
           <input type="password" autoComplete="off" autoCapitalize="none" spellCheck={false} required maxLength={128}
             value={key} onChange={event => setKey(event.target.value)} />
         </label>
-        <p className="ledger-help">EuroPortfolio also checks periodically while open. Exchange coverage and delays depend on your plan.</p>
+        <p className="ledger-help">While EuroPortfolio is open, it refreshes listings whose exchange is trading, fetches closing prices once after the close, and paces requests so the free plan’s 800 daily credits last the whole day. Exchange coverage and delays depend on your plan.</p>
         <p className="ledger-help">The app stores your key locally and sends it to Twelve Data with each requested symbol or currency pair.</p>
         <div className="ledger-settings-actions">
           <button type="submit" className={market.connected ? 'button' : 'button primary'} disabled={!key.trim() || Boolean(busy)}>

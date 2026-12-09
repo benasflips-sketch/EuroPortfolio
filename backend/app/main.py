@@ -375,6 +375,7 @@ def create_app(
         if cached and monotonic() - cached[0] < SEARCH_CACHE_SECONDS:
             return cached[1]
         try:
+            market.planner.spend(1, datetime.now(UTC))
             matches = search_provider.search(key, query)
         except QuoteUnavailable as error:
             raise HTTPException(502, str(error)) from error

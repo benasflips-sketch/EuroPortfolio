@@ -9,7 +9,8 @@ import { Dashboard } from './Dashboard'
 import { CURRENCIES } from './types'
 import type { Currency, MarketStreamStatus, Portfolio, SettingsData, Workspace } from './types'
 
-const MARKET_REFRESH_MS = 5 * 60 * 1000
+// The server decides which quotes are due; checking each minute lets open markets update promptly.
+const MARKET_REFRESH_MS = 65 * 1000
 
 const Holdings = lazy(() => import('./Insights').then((module) => ({ default: module.Holdings })))
 const Analytics = lazy(() => import('./Insights').then((module) => ({ default: module.Analytics })))
@@ -198,13 +199,14 @@ export default function App() {
     let active = true
     let attemptedAt = 0
     let running = false
+    let reloaded = false
     let retryTimer: number | undefined
     async function checkMarket() {
       if (running || Date.now() - attemptedAt < MARKET_REFRESH_MS) return
       attemptedAt = Date.now()
       running = true
       try {
-        const result = await api<{ cached: boolean; retry_after_s?: number }>('/market-data/refresh', 'real', { method: 'POST' })
+        const result = await api<{ cached: boolean; retry_after_s?: number; attempted?: number }>('/market-data/refresh', 'real', { method: 'POST' })
         if (active && result.cached && result.retry_after_s) {
           window.clearTimeout(retryTimer)
           retryTimer = window.setTimeout(() => {
@@ -212,7 +214,10 @@ export default function App() {
             void checkMarket()
           }, result.retry_after_s * 1000)
         }
-        if (active) await refresh()
+        if (active && (result.cached || result.attempted !== 0 || !reloaded)) {
+          reloaded = true
+          await refresh()
+        }
       } catch {
         // A failed request leaves the previous local valuation on screen.
       } finally {

@@ -136,6 +136,9 @@ def test_market_refresh_updates_holdings_and_preserves_manual_inputs(tmp_path, m
         }).is_success
         assert session.put("/api/rates", json={"date": day, "currency": "USD", "rate": "0.8"}).is_success
         monkeypatch.setattr(market, "MIN_REFRESH_INTERVAL", 0)
+        idle = session.post("/api/market-data/refresh").json()
+        assert idle["attempted"] == 0 and len(calls) == 2 and idle["credits_used"] == 2
+        monkeypatch.setattr(market.Planner, "due", lambda self, targets, now: list(targets))
         refresh = session.post("/api/market-data/refresh").json()
         assert refresh["prices"] == 0 and refresh["rates"] == 1
         holding = portfolio(session)["holdings"][0]

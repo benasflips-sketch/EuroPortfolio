@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Market prices now refresh on a schedule that follows each exchange’s trading hours: open listings update every one to a few minutes, closed ones get one closing-price fetch, FX updates every 15 minutes, and requests are paced to fit the free plan’s 800 daily credits.
 - Added stock search by name, ticker or ISIN when adding a transaction, filling in the listing EuroPortfolio tracks.
 - Fixed Nasdaq quotes showing “Price unavailable”: Twelve Data files Nasdaq stocks under market-tier MICs such as XNGS.
 - Added a local multi-currency ledger with transaction editing, undo and redo, and CSV import and export.

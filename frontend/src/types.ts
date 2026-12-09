@@ -217,6 +217,9 @@ export interface MarketDataStatus {
   rates: number
   remaining: number
   issues: string[]
+  interval_s: number | null
+  credits_used: number
+  daily_credits: number
   stream?: MarketStreamStatus
 }
 
