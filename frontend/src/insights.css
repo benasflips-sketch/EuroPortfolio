@@ -36,19 +36,20 @@
   display: grid;
   gap: 5px;
   min-width: 0;
-  padding: 14px 16px;
+  padding: 18px 20px;
 }
 
 .insights-stat > span {
   color: var(--muted);
-  font-size: 0.79rem;
+  font-size: 0.8125rem;
   font-weight: 550;
 }
 
 .insights-stat > strong {
-  font-size: clamp(1.05rem, 2.1vw, 1.42rem);
+  font-size: clamp(1.3rem, 2vw, 1.65rem);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.035em;
+  letter-spacing: -0.02em;
   overflow-wrap: anywhere;
 }
 
@@ -61,19 +62,19 @@
 
 .insights-pnl-stat dt {
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 
 .insights-pnl-stat dd {
-  font-size: clamp(0.9rem, 1.5vw, 1.23rem);
-  font-weight: 650;
+  font-size: clamp(1.05rem, 1.5vw, 1.3rem);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
 .insights-panel {
   min-width: 0;
-  padding: 16px 18px;
+  padding: 20px 22px;
 }
 
 .insights-table-panel {
@@ -129,7 +130,7 @@
   padding: 4px;
   border-radius: 4px;
   color: var(--text);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   cursor: pointer;
 }
 
@@ -170,7 +171,7 @@
 
 .insights-section-title p {
   margin: 5px 0 0;
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   line-height: 1.5;
 }
 
@@ -218,7 +219,7 @@
   display: block;
   margin-top: 3px;
   color: var(--muted);
-  font-size: 0.69rem;
+  font-size: 0.75rem;
 }
 
 .insights-table .insights-pnl-column {
@@ -241,7 +242,7 @@
 .insights-table td .insights-fx-rate small {
   margin: 0;
   color: var(--muted);
-  font-size: 0.69rem;
+  font-size: 0.75rem;
   font-weight: 450;
 }
 
@@ -257,7 +258,7 @@
   gap: 6px 12px;
   padding: 9px 17px;
   border-top: 1px solid var(--border);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
 }
 
 .insights-table td.insights-wrap {
@@ -272,7 +273,7 @@
   align-items: center;
   gap: 6px;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 550;
 }
 
@@ -339,7 +340,7 @@
   border-radius: 4px;
   background: transparent;
   color: var(--muted);
-  font-size: 0.69rem;
+  font-size: 0.75rem;
 }
 
 .insights-lots-toggle:hover {
@@ -389,7 +390,7 @@
   padding: 25px 10px;
   place-items: center;
   color: var(--muted);
-  font-size: 0.83rem;
+  font-size: 0.875rem;
   text-align: center;
 }
 
@@ -405,7 +406,7 @@
   flex-wrap: wrap;
   gap: 5px 14px;
   margin: 10px 0 0;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -428,7 +429,7 @@
 .insights-chart-note {
   margin: 6px 0 0;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
 }
 
 .insights-segment {
@@ -438,7 +439,8 @@
   padding: 3px;
   flex-wrap: wrap;
   gap: 2px;
-  border-radius: var(--control-radius);
+  padding: 2px;
+  border-radius: 9px;
   background: var(--surface);
 }
 
@@ -452,16 +454,21 @@
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: var(--muted);
-  font-size: 0.75rem;
-  font-weight: 570;
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 500;
   cursor: pointer;
 }
 
 .insights-segment > button[aria-pressed='true'] {
   background: var(--panel);
   box-shadow: var(--segment-shadow);
-  color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+:root[data-theme='dark'] .insights-segment > button[aria-pressed='true'] {
+  background: #636366;
 }
 
 .insights-segment > button[aria-pressed='false']:hover {
@@ -490,7 +497,7 @@
   padding: 12px 0;
   list-style: none;
   min-width: 0;
-  font-size: 0.817rem;
+  font-size: 0.875rem;
 }
 
 .insights-allocation-list li {
@@ -520,7 +527,7 @@
 
 .insights-allocation-value small {
   color: var(--muted);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
 }
 
 .insights-dialog {
@@ -563,7 +570,7 @@
 
 .insights-dialog-header p {
   margin: 0;
-  font-size: 0.83rem;
+  font-size: 0.875rem;
 }
 
 .insights-holding-chart-link {
@@ -573,7 +580,7 @@
 
 .insights-holding-id {
   color: var(--muted);
-  font-size: 0.77rem;
+  font-size: 0.8125rem;
   font-weight: 620;
 }
 
@@ -605,12 +612,12 @@
 
 .insights-holding-breakdown dt {
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
 }
 
 .insights-holding-breakdown dd {
   margin: 3px 0 0;
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   font-weight: 620;
   overflow-wrap: anywhere;
 }

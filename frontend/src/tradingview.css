@@ -32,7 +32,7 @@
   flex-wrap: wrap;
   gap: 6px;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
 }
 
 .market-chart-examples .button {
@@ -43,12 +43,12 @@
 
 .market-chart-note {
   max-width: 650px;
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
 }
 
 .market-chart-error {
   color: var(--negative);
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
 }
 
 .market-chart-panel .panel-title {
@@ -98,7 +98,7 @@
   padding: 8px 18px;
   border-top: 1px solid var(--border);
   color: var(--muted);
-  font-size: 0.73rem;
+  font-size: 0.75rem;
 }
 
 .market-chart-attribution a {
