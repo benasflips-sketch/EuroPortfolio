@@ -50,7 +50,27 @@ const IMPORT_FIELDS: { key: keyof Omit<Transaction, 'id' | 'total_value'>; label
   { key: 'broker', label: 'Broker', aliases: ['account'] },
   { key: 'notes', label: 'Notes', aliases: ['memo'] },
   { key: 'status', label: 'Status' },
+  { key: 'external_cash', label: 'New money or withdrawn', aliases: ['new money', 'external cash'] },
 ]
+
+const BUY_FUNDING_KEY = 'europortfolio-buy-funding'
+
+/** New purchases default to new money unless the person last chose portfolio cash. */
+function buyUsesNewMoney() {
+  try {
+    return localStorage.getItem(BUY_FUNDING_KEY) !== 'cash'
+  } catch {
+    return true
+  }
+}
+
+function rememberBuyFunding(newMoney: boolean) {
+  try {
+    localStorage.setItem(BUY_FUNDING_KEY, newMoney ? 'new' : 'cash')
+  } catch {
+    // The choice still applies to this purchase when storage is unavailable.
+  }
+}
 
 function newEditor(currency: Transaction['currency'], stock = false): Editor {
   return {
@@ -77,6 +97,7 @@ function newEditor(currency: Transaction['currency'], stock = false): Editor {
       broker: '',
       notes: '',
       status: 'confirmed',
+      external_cash: buyUsesNewMoney(),
     },
   }
 }
@@ -108,6 +129,7 @@ function transactionPayload(draft: TransactionDraft) {
     amount: !isTrade && draft.type !== 'split' ? draft.amount : null,
     fee: isTrade || draft.type === 'dividend' ? draft.fee : null,
     tax: draft.type === 'dividend' ? draft.tax : null,
+    external_cash: isTrade && draft.external_cash,
     fx_rate: foreignFx && draft.fx_units_per_eur === null ? draft.fx_rate : null,
     fx_units_per_eur: foreignFx ? draft.fx_units_per_eur : null,
     status: draft.type === 'dividend' ? draft.status : 'confirmed',
@@ -209,7 +231,11 @@ function TransactionFields({ draft, setDraft, existing, settings, stock, workspa
       <label className="ledger-field">
         <span>Type</span>
         {stock ? <input value={TYPE_LABELS.buy} readOnly /> : (
-          <select value={draft.type} onChange={event => setDraft({ ...draft, type: event.target.value as TransactionType, status: 'confirmed' })}>
+          <select value={draft.type} onChange={event => {
+            const type = event.target.value as TransactionType
+            const external_cash = type === draft.type ? draft.external_cash : type === 'buy' && buyUsesNewMoney()
+            setDraft({ ...draft, type, status: 'confirmed', external_cash })
+          }}>
             {Object.entries(TYPE_LABELS).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
           </select>
         )}
@@ -249,6 +275,28 @@ function TransactionFields({ draft, setDraft, existing, settings, stock, workspa
             <option value="estimated">Estimated</option>
           </select>
         </label>
+      )}
+      {isTrade && (
+        <div className="ledger-field ledger-field-wide">
+          <span id="cash-flow-label">{draft.type === 'buy' ? 'Paid with' : 'Proceeds'}</span>
+          <div className="small-segment ledger-segment" role="group" aria-labelledby="cash-flow-label">
+            <button type="button" aria-pressed={draft.type === 'buy' ? draft.external_cash : !draft.external_cash}
+              onClick={() => update('external_cash', draft.type === 'buy')}>
+              {draft.type === 'buy' ? 'New money' : 'Keep as cash'}
+            </button>
+            <button type="button" aria-pressed={draft.type === 'buy' ? !draft.external_cash : draft.external_cash}
+              onClick={() => update('external_cash', draft.type !== 'buy')}>
+              {draft.type === 'buy' ? 'Cash in the portfolio' : 'Withdraw'}
+            </button>
+          </div>
+          <small>{draft.type === 'buy'
+            ? draft.external_cash
+              ? 'Records a deposit for the purchase cost, so your cash balance stays the same.'
+              : 'Takes the purchase cost from your cash balance.'
+            : draft.external_cash
+              ? 'Records a withdrawal of the proceeds, so your cash balance stays the same.'
+              : 'Adds the proceeds to your cash balance.'}</small>
+        </div>
       )}
       {isTrade && decimalInput('quantity', 'Quantity', true)}
       {isTrade && decimalInput('price', 'Price per share', true)}
@@ -582,6 +630,9 @@ export function Transactions({ data, workspace, refresh, notify }: PageProps) {
                     <td>{dateLabel(transaction.date, settings)}</td>
                     <td><span className="ledger-type">{TYPE_LABELS[transaction.type]}</span>
                       {transaction.status === 'estimated' && <small className="ledger-cell-subtitle">Estimated</small>}
+                      {transaction.external_cash && (transaction.type === 'buy' || transaction.type === 'sell') && (
+                        <small className="ledger-cell-subtitle">{transaction.type === 'buy' ? 'New money' : 'Withdrawn'}</small>
+                      )}
                     </td>
                     <td>
                       {transaction.ticker || transaction.name || transaction.isin ? (
@@ -634,6 +685,7 @@ export function Transactions({ data, workspace, refresh, notify }: PageProps) {
             event.preventDefault()
             const path = editor.id ? `/transactions/${encodeURIComponent(editor.id)}` : '/transactions'
             const payload = transactionPayload(editor.draft)
+            if (!editor.id && payload.type === 'buy') rememberBuyFunding(payload.external_cash)
             const hasMarketPrice = data.prices.some(price => price.ticker === (payload.ticker || payload.isin)
               && price.exchange === payload.exchange && price.date <= data.summary.as_of)
             const message = editor.id ? 'Transaction updated.' : payload.type === 'buy' && !hasMarketPrice

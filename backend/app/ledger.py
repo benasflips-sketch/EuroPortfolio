@@ -48,8 +48,10 @@ def display_transaction(payload: dict) -> dict:
             "dividend": amount - tax - fee,
             "split": Decimal(0),
         }[kind]
+    if kind in {"buy", "sell"} and payload.get("external_cash") is True:
+        total = Decimal(0)  # Paid with new money or withdrawn: the cash balance does not move.
     return {
-        "fx_date": None, "fx_source": None, **payload, "total_value": format(total, "f"),
+        "fx_date": None, "fx_source": None, "external_cash": False, **payload, "total_value": format(total, "f"),
     }
 
 

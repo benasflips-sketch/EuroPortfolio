@@ -1,24 +1,100 @@
 import { lazy, Suspense, useId, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { ArrowDownRight, ArrowRight, ArrowUpRight, ChartNoAxesCombined, CircleAlert, FlaskConical, Plus } from 'lucide-react'
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { chartNumber, dateLabel, money, percent, signedClass, signedMoney, signedPercent } from './format'
 import { historyTicks, PERIODS, selectHistory } from './history'
 import type { Period } from './history'
-import type { DecimalValue, PageProps } from './types'
+import { api } from './api'
+import { isoToday, LedgerDialog } from './LedgerDialog'
+import './ledger.css'
+import { CURRENCIES } from './types'
+import type { Currency, DecimalValue, PageProps } from './types'
 
 const PnLCharts = lazy(() => import('./PnLCharts'))
 
-function Metric({ label, value, detail, detailTone = '' }: {
+function Metric({ label, value, detail, detailTone = '', valueTone = '', action }: {
   label: string
   value: string
-  detail: string
+  detail: ReactNode
   detailTone?: string
+  valueTone?: string
+  action?: ReactNode
 }) {
   return <div className="metric">
-    <dt>{label}</dt>
-    <dd className="metric-value">{value}</dd>
+    <dt>{label}{action}</dt>
+    <dd className={`metric-value ${valueTone}`}>{value}</dd>
     <dd className={`metric-note ${detailTone}`}>{detail}</dd>
   </div>
+}
+
+function CashDialog({ data, workspace, refresh, notify, onClose }: Pick<PageProps, 'data' | 'workspace' | 'refresh' | 'notify'> & {
+  onClose: () => void
+}) {
+  const { base_currency: base, number_locale: locale } = data.settings
+  const balances = new Map(data.summary.cash_breakdown.map(entry => [entry.currency, Number(entry.balance ?? 0)]))
+  const [currency, setCurrency] = useState<Currency>(base as Currency)
+  const current = balances.get(currency) ?? 0
+  const [target, setTarget] = useState(String(Math.round(current * 100) / 100))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const parsed = Number(target.replace(',', '.'))
+  const difference = Number.isFinite(parsed) && target.trim() !== '' ? Math.round((parsed - current) * 100) / 100 : null
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (difference === null) return setError('Enter the balance your broker shows for this currency.')
+    if (difference === 0) return onClose()
+    setBusy(true)
+    setError('')
+    try {
+      await api('/transactions', workspace, {
+        method: 'POST',
+        body: JSON.stringify({
+          date: isoToday(), type: difference > 0 ? 'deposit' : 'withdrawal', currency,
+          amount: Math.abs(difference).toFixed(2), notes: 'Cash balance adjustment',
+        }),
+      })
+      await refresh()
+      notify(`${currency} cash set to ${money(parsed, currency, locale)}`)
+      onClose()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'The cash balance could not be updated.')
+      setBusy(false)
+    }
+  }
+
+  return <LedgerDialog title="Adjust cash balance" onClose={onClose} busy={busy}>
+    <form className="ledger-dialog-form" onSubmit={submit}>
+      <div className="ledger-dialog-body">
+        <div className="ledger-fields">
+          <label className="ledger-field">
+            <span>Currency</span>
+            <select value={currency} disabled={busy} onChange={event => {
+              const next = event.target.value as Currency
+              setCurrency(next)
+              setTarget(String(Math.round((balances.get(next) ?? 0) * 100) / 100))
+            }}>
+              {CURRENCIES.map(code => <option key={code}>{code}</option>)}
+            </select>
+          </label>
+          <label className="ledger-field">
+            <span>Cash balance</span>
+            <input inputMode="decimal" value={target} disabled={busy} autoFocus onChange={event => setTarget(event.target.value)} />
+          </label>
+        </div>
+        <p className="ledger-help">
+          Currently {money(current, currency, locale)}.
+          {difference ? ` This records a ${difference > 0 ? 'deposit' : 'withdrawal'} of ${money(Math.abs(difference), currency, locale)} dated today, which you can undo.` : ''}
+        </p>
+        {error && <p className="ledger-error" role="alert">{error}</p>}
+      </div>
+      <div className="ledger-dialog-footer">
+        <button className="button" type="button" disabled={busy} onClick={onClose}>Cancel</button>
+        <button className="button primary" type="submit" disabled={busy || difference === null}>Save balance</button>
+      </div>
+    </form>
+  </LedgerDialog>
 }
 
 function HoldingPnl({ amount, rate, currency, locale }: {
@@ -69,6 +145,7 @@ function ValueChart({ data, period, setPeriod }: Pick<PageProps, 'data'> & {
             {summary.daily_change_pct !== null && <span>({signedPercent(summary.daily_change_pct, locale)})</span>}
           </strong>}
         </div>
+        <p className="balance-composition">Holdings + cash</p>
       </div>
       <div className="period-control" role="group" aria-label="Portfolio chart time range" title="Applies to portfolio value and historical P&L">
         {PERIODS.map((item) => <button key={item} type="button" aria-pressed={period === item} onClick={() => setPeriod(item)}>{item}</button>)}
@@ -166,13 +243,36 @@ function Allocation({ data }: Pick<PageProps, 'data'>) {
 
 export function Dashboard(props: PageProps) {
   const [period, setPeriod] = useState<Period>('6M')
-  const { data, workspace, setWorkspace } = props
+  const [adjustingCash, setAdjustingCash] = useState(false)
+  const [funding, setFunding] = useState(false)
+  const { data, workspace, setWorkspace, refresh, notify } = props
   const { summary, settings, holdings, pnl } = data
   const { base_currency: currency, number_locale: locale } = settings
   const top = [...holdings].sort((a, b) => (chartNumber(b.value) ?? -Infinity) - (chartNumber(a.value) ?? -Infinity)).slice(0, 5)
   const hasMissingMarketPrice = holdings.some(holding => holding.price === null)
   const signedValue = (value: DecimalValue) => signedMoney(value, currency, locale)
   const moneyValue = (value: DecimalValue) => money(value, currency, locale)
+  const openPositions = holdings.filter(holding => Number(holding.quantity) !== 0).length
+  const holdingsValue = holdings.some(holding => holding.value === null) ? null
+    : holdings.reduce((sum, holding) => sum + Number(holding.value), 0)
+  const cashNegative = (chartNumber(summary.cash) ?? 0) < -0.005
+  const cashDetail = summary.cash_breakdown
+    .filter(entry => Number(entry.balance ?? 0) !== 0)
+    .map(entry => `${entry.currency} ${money(entry.balance, entry.currency, locale)}`)
+    .join(' · ')
+
+  async function fundPurchases() {
+    setFunding(true)
+    try {
+      const { updated } = await api<{ updated: number }>('/transactions/fund-purchases', workspace, { method: 'POST' })
+      await refresh()
+      notify(updated ? `${updated} ${updated === 1 ? 'purchase now counts' : 'purchases now count'} as new money` : 'Cash already covers every purchase')
+    } catch (reason) {
+      notify(reason instanceof Error ? reason.message : 'Purchases could not be updated.')
+    } finally {
+      setFunding(false)
+    }
+  }
   const priorFxDate = [
     ...holdings.filter((holding) => holding.current_fx_stale && holding.current_fx_rate !== null).map((holding) => holding.current_fx_date),
     ...summary.cash_breakdown.filter((entry) => entry.fx_stale && entry.value !== null).map((entry) => entry.fx_date),
@@ -210,14 +310,21 @@ export function Dashboard(props: PageProps) {
       <section className="portfolio-summary" aria-labelledby="portfolio-summary-title">
         <h2 className="panel-title" id="portfolio-summary-title">Portfolio summary</h2>
         <dl>
-          <Metric label="Net contributions" value={moneyValue(summary.net_contributions)} detail="Deposits less withdrawals" />
-          <Metric label="Net P&L" value={signedValue(pnl.net_pnl_before_fx)} detailTone={signedClass(pnl.net_pnl_before_fx)}
-            detail={chartNumber(pnl.net_pnl_before_fx_pct) === null ? 'Since inception' : `${signedPercent(pnl.net_pnl_before_fx_pct, locale)} all time`} />
-          <Metric label="After FX P&L" value={signedValue(pnl.net_pnl)} detailTone={signedClass(pnl.net_pnl)}
-            detail={chartNumber(summary.total_return_pct) === null ? 'Since inception' : `${signedPercent(summary.total_return_pct, locale)} all time`} />
+          <Metric label="Holdings" value={money(holdingsValue, currency, locale)}
+            detail={`${openPositions} position${openPositions === 1 ? '' : 's'} · market value`} />
+          <Metric label="Cash" value={moneyValue(summary.cash)} valueTone={cashNegative ? 'negative' : ''}
+            action={<button className="text-button metric-action" type="button" onClick={() => setAdjustingCash(true)}>Adjust</button>}
+            detail={cashNegative
+              ? <>Purchases were paid from cash you never deposited. <button className="text-button metric-action" type="button" disabled={funding} onClick={fundPurchases}>Fix it</button></>
+              : cashDetail || 'No cash held'} />
+          <Metric label="Total P&L" value={signedValue(pnl.net_pnl)} valueTone={signedClass(pnl.net_pnl)}
+            detail={chartNumber(summary.total_return_pct) === null
+              ? `Before FX ${signedValue(pnl.net_pnl_before_fx)}`
+              : `${signedPercent(summary.total_return_pct, locale)} on ${moneyValue(summary.net_contributions)} invested`} />
         </dl>
       </section>
     </div>
+    {adjustingCash && <CashDialog data={data} workspace={workspace} refresh={refresh} notify={notify} onClose={() => setAdjustingCash(false)} />}
     <div className="dashboard-positions">
       <section className="panel dashboard-holdings">
         <div className="panel-heading">

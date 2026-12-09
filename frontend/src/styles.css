@@ -387,3 +387,9 @@ dialog.modal::backdrop { background: var(--backdrop); }
   background-position: right 11px center;
   background-size: 12px;
 }
+
+.balance-composition { margin: 4px 0 0; color: var(--faint); font-size: 12px; }
+.metric dt { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.metric-action { font-size: 12px; font-weight: 500; padding: 0; }
+.metric-value.negative { color: var(--negative); }
+.metric-value.positive { color: var(--positive); }

@@ -96,6 +96,36 @@ def _ordered(rows):
     return sorted(rows, key=lambda row: _day(row["date"]))
 
 
+def unfunded_purchases(transactions):
+    """IDs of buys that would take a cash balance below zero, oldest first.
+
+    These are purchases recorded without the deposit that paid for them. Marking them as
+    paid with new money leaves every cash balance at or above zero.
+    """
+    with localcontext() as context:
+        context.prec = 68
+        balances = defaultdict(lambda: ZERO)
+        unfunded = []
+        for row in _ordered(transactions):
+            kind = row["type"]
+            if not _confirmed(row) or kind == "split" or (kind in {"buy", "sell"} and row.get("external_cash") is True):
+                continue
+            currency = _currency(row)
+            cash_currency = _economic_currency(currency)
+            amount, fee = _decimal(row.get("amount")), _decimal(row.get("fee"))
+            gross = _scale(_decimal(row.get("price")), _decimal(row.get("quantity")))
+            movement = {
+                "buy": -(gross + fee), "sell": gross - fee, "deposit": amount, "withdrawal": -amount,
+                "fee": -amount, "dividend": amount - _decimal(row.get("tax")) - fee,
+            }[kind]
+            movement = _scale(movement, _unit_factor(currency, cash_currency))
+            if kind == "buy" and balances[cash_currency] + movement < ZERO:
+                unfunded.append(row["id"])
+                continue
+            balances[cash_currency] += movement
+        return unfunded
+
+
 def validate_ledger(transactions):
     """Reject transaction sequences that would cause negative security balances."""
     with localcontext() as context:
@@ -477,14 +507,21 @@ class _Portfolio:
         if kind in {"buy", "sell", "dividend"}:
             self.fees = _add(self.fees, fee_base)
 
-        cash_currency = _economic_currency(currency)
-        self.cash[cash_currency] = _add(self.cash[cash_currency], _scale(cash_movement, _unit_factor(currency, cash_currency)))
-        self.cash_book = _add(self.cash_book, movement)
-        if kind in {"deposit", "withdrawal"}:
-            self.net_contributions = _add(self.net_contributions, movement)
+        # New money for a buy, or proceeds withdrawn from a sell, is an implicit deposit or
+        # withdrawal of the same amount on the same day: the cash balance does not move.
+        external = kind in {"buy", "sell"} and row.get("external_cash") is True
+        if not external:
+            cash_currency = _economic_currency(currency)
+            self.cash[cash_currency] = _add(
+                self.cash[cash_currency], _scale(cash_movement, _unit_factor(currency, cash_currency)),
+            )
+            self.cash_book = _add(self.cash_book, movement)
+        if external or kind in {"deposit", "withdrawal"}:
+            contribution = (None if movement is None else -movement) if external else movement
+            self.net_contributions = _add(self.net_contributions, contribution)
             month = day.isoformat()[:7]
-            self.monthly_contributions[month] = _add(self.monthly_contributions[month], movement)
-            return movement
+            self.monthly_contributions[month] = _add(self.monthly_contributions[month], contribution)
+            return contribution
         return ZERO
 
     def _sell(self, position, quantity, proceeds, fee_base, price, local_fee, currency, day, anchor):

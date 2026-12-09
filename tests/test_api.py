@@ -712,3 +712,66 @@ def test_stock_search_returns_trackable_listings(tmp_path):
         }
         assert session.get("/api/market-data/search", params={"q": "NVIDIA"}).json() == result.json()
         assert searches == ["nvidia"]
+
+
+def test_purchases_paid_with_new_money_keep_cash_and_count_as_contributions(client):
+    paid = BUY | {"quantity": "10", "price": "100", "fee": "1", "external_cash": True}
+    assert client.post("/api/transactions", json=paid).is_success
+    assert client.put("/api/prices", json={
+        "ticker": "EXM", "exchange": "XAMS", "date": TRADE_DAY, "currency": "EUR", "price": "120",
+    }).is_success
+    data = portfolio(client)
+    summary = data["summary"]
+    holding = data["holdings"][0]
+    assert Decimal(summary["cash"]) == 0
+    assert Decimal(summary["net_contributions"]) == Decimal(1001)
+    assert Decimal(summary["value"]) == Decimal(holding["value"])
+    assert data["transactions"][0]["total_value"] == "0"
+    assert data["contributions"] == [{"month": TRADE_DAY[:7], "amount": "1001"}]
+
+    # Proceeds withdrawn on sale leave cash untouched and reduce contributions.
+    withdrawn = SELL | {"quantity": "4", "price": "110", "fee": "0", "external_cash": True}
+    assert client.post("/api/transactions", json=withdrawn).is_success
+    summary = portfolio(client)["summary"]
+    assert Decimal(summary["cash"]) == 0
+    assert Decimal(summary["net_contributions"]) == Decimal(561)
+
+    # The flag only applies to trades.
+    deposit = client.post("/api/transactions", json=DEPOSIT | {"external_cash": True}).json()
+    assert deposit["external_cash"] is False
+
+
+def test_fund_purchases_marks_only_buys_that_cash_did_not_cover(client):
+    first = BUY | {"quantity": "10", "price": "40", "fee": "0"}
+    assert client.post("/api/transactions", json=DEPOSIT | {"amount": "500"}).is_success
+    covered = client.post("/api/transactions", json=first).json()
+    unfunded = client.post("/api/transactions", json=first | {"quantity": "5"}).json()
+    usd = client.post("/api/transactions", json=first | {"currency": "USD", "fx_rate": "0.9"}).json()
+
+    def balances():
+        return {row["currency"]: Decimal(row["balance"]) for row in portfolio(client)["summary"]["cash_breakdown"]}
+
+    assert balances() == {"EUR": -100, "USD": -400}
+
+    result = client.post("/api/transactions/fund-purchases").json()
+    assert result == {"updated": 2}
+    rows = {row["id"]: row for row in portfolio(client)["transactions"]}
+    assert rows[covered["id"]]["external_cash"] is False
+    assert rows[unfunded["id"]]["external_cash"] is True
+    assert rows[usd["id"]]["external_cash"] is True
+    assert balances() == {"EUR": 100}
+    assert client.post("/api/transactions/fund-purchases").json() == {"updated": 0}
+
+    # One undo restores the original ledger.
+    assert client.post("/api/transactions/undo").is_success
+    assert balances() == {"EUR": -100, "USD": -400}
+
+
+def test_new_money_flag_survives_csv_export_and_import(client):
+    assert client.post("/api/transactions", json=BUY | {"external_cash": True}).is_success
+    csv = client.get("/api/transactions/csv").text
+    assert "external_cash" in csv.splitlines()[0]
+    assert client.post("/api/transactions/undo").is_success
+    assert client.post("/api/transactions/import", json={"csv": csv}).json()["valid_count"] == 1
+    assert portfolio(client)["transactions"][0]["external_cash"] is True
+    assert client.post("/api/transactions/import/preview", json={"csv": csv}).json()["valid_count"] == 0

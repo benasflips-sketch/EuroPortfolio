@@ -58,6 +58,8 @@ def _fingerprint(payload: dict, fields: tuple[str, ...]) -> tuple:
     parts = []
     for field in fields:
         value = payload.get(field)
+        if field == "external_cash":
+            value = value is True
         parts.append(Decimal(value) if field in NUMBER_FIELDS and value is not None else value)
     return tuple(parts)
 

@@ -29,7 +29,7 @@ from .database import (
     MarketConnection,
 )
 from .demo import BENCHMARK, demo_records
-from .engine import analyze, validate_ledger
+from .engine import analyze, unfunded_purchases, validate_ledger
 from .ledger import (
     LedgerConflict,
     apply_change,
@@ -262,6 +262,21 @@ def create_app(
                 raise HTTPException(404, "Transaction not found.")
             apply_change(session, workspace, [database.snapshot(row)], [])
         return {"ok": True}
+
+    @api.post("/transactions/fund-purchases")
+    def fund_purchases(workspace: Workspace = "real"):
+        """Mark buys recorded without a deposit as paid with new money, as one undoable change."""
+        prepare(workspace)
+        with db.session(write=True) as session:
+            rows = list(database.ledger(session, workspace))
+            unfunded = set(unfunded_purchases([row.payload for row in rows]))
+            changed = [row for row in rows if row.id in unfunded]
+            if changed:
+                apply_change(
+                    session, workspace, [database.snapshot(row) for row in changed],
+                    [{"position": row.position, "payload": row.payload | {"external_cash": True}} for row in changed],
+                )
+        return {"updated": len(changed)}
 
     @api.post("/transactions/undo")
     def undo(workspace: Workspace = "real"):

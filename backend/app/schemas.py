@@ -70,6 +70,9 @@ class TransactionInput(Record):
     broker: ShortText = ""
     notes: Annotated[str, Field(max_length=2_000)] = ""
     status: Literal["confirmed", "estimated"] = "confirmed"
+    # Buys paid with new money (an implicit deposit of the cost) or sells whose proceeds
+    # leave the portfolio (an implicit withdrawal), instead of moving the cash balance.
+    external_cash: bool = False
 
     @field_validator("ticker", "isin", "exchange", mode="before")
     @classmethod
@@ -85,6 +88,11 @@ class TransactionInput(Record):
     @classmethod
     def blank_rate_as_null(cls, value):
         return None if value == "" else value
+
+    @field_validator("external_cash", mode="before")
+    @classmethod
+    def blank_flag_as_false(cls, value):
+        return False if value is None or (isinstance(value, str) and not value.strip()) else value
 
     @model_validator(mode="after")
     def validate_transaction(self):
@@ -102,6 +110,8 @@ class TransactionInput(Record):
             raise ValueError("Withholding and fees cannot exceed the gross dividend.")
         if self.fx_rate is not None and self.currency == "EUR" and self.fx_rate != 1:
             raise ValueError("The EUR exchange rate must equal 1.")
+        if self.type not in {"buy", "sell"}:
+            self.external_cash = False
         return self
 
 

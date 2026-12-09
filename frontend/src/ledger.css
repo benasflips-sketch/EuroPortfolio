@@ -660,3 +660,12 @@
   color: var(--muted);
   font-size: 12px;
 }
+
+.ledger-segment {
+  width: max-content;
+  max-width: 100%;
+}
+
+.ledger-segment button {
+  padding-inline: 14px;
+}

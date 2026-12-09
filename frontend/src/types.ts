@@ -31,6 +31,8 @@ export interface Transaction {
   broker: string
   notes: string
   status: 'confirmed' | 'estimated'
+  /** Buy paid with new money, or sell proceeds withdrawn: the cash balance does not move. */
+  external_cash: boolean
 }
 
 export interface Price {
