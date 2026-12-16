@@ -1,13 +1,15 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Activity, ArrowLeftRight, CandlestickChart, ChartNoAxesCombined, ChevronDown, CircleAlert, FlaskConical,
-  LayoutDashboard, LockKeyhole, Menu, Moon, PanelLeftClose, PanelLeftOpen, Plus, Settings2,
-  Sun, Wallet, X,
+  Activity, ArrowLeftRight, ChartNoAxesCombined, ChevronDown, CircleAlert, Download, FlaskConical,
+  LayoutDashboard, LockKeyhole, Menu, Moon, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Search, Settings2,
+  Sun, Undo2, Wallet, X,
 } from 'lucide-react'
-import { api } from './api'
+import { api, apiUrl } from './api'
+import { CommandPalette } from './CommandPalette'
+import type { Command } from './CommandPalette'
 import { Dashboard } from './Dashboard'
 import { CURRENCIES } from './types'
-import type { Currency, MarketStreamStatus, Portfolio, SettingsData, Workspace } from './types'
+import type { Currency, MarketStreamStatus, NoticeAction, Portfolio, SettingsData, Workspace } from './types'
 
 // The server decides which quotes are due; checking each minute lets open markets update promptly.
 const MARKET_REFRESH_MS = 65 * 1000
@@ -17,7 +19,6 @@ const Analytics = lazy(() => import('./Insights').then((module) => ({ default: m
 const Dividends = lazy(() => import('./Insights').then((module) => ({ default: module.Dividends })))
 const Settings = lazy(() => import('./Settings').then((module) => ({ default: module.Settings })))
 const Transactions = lazy(() => import('./Transactions').then((module) => ({ default: module.Transactions })))
-const MarketCharts = lazy(() => import('./TradingView').then((module) => ({ default: module.MarketCharts })))
 
 const pages = [
   { id: 'dashboard', label: 'Overview', icon: LayoutDashboard, component: Dashboard },
@@ -25,7 +26,6 @@ const pages = [
   { id: 'transactions', label: 'Transactions', icon: ArrowLeftRight, component: Transactions },
   { id: 'analytics', label: 'Analytics', icon: ChartNoAxesCombined, component: Analytics },
   { id: 'dividends', label: 'Dividends', icon: Activity, component: Dividends },
-  { id: 'market-charts', label: 'Market charts', icon: CandlestickChart, component: MarketCharts },
   { id: 'settings', label: 'Settings', icon: Settings2, component: Settings },
 ] as const
 
@@ -38,9 +38,31 @@ function initialWorkspace(): Workspace {
   return sessionStorage.getItem('europortfolio-workspace') === 'demo' ? 'demo' : 'real'
 }
 
+function LiveCard({ data, workspace }: { data: Portfolio | null; workspace: Workspace }) {
+  if (!data) return null
+  const market = data.market_data
+  const openMarkets = (data.markets ?? []).filter(session => session.open).length
+  const venues = data.markets?.length ?? 0
+  const state = workspace === 'demo' ? 'Fictional prices'
+    : !market?.connected ? 'Not connected'
+    : market.stream?.state === 'live' ? 'Live quotes'
+    : market.issues.length ? 'Needs attention'
+    : data.settings.auto_refresh === false ? 'Manual updates' : 'Auto updates'
+  const tone = workspace === 'demo' ? 'idle' : !market?.connected ? 'off' : market.issues.length ? 'warn' : 'on'
+  return <a className="live-card" href="#settings?section=market" title="Market data settings">
+    <span className="live-row"><i className={`live-dot ${tone}`} aria-hidden /><strong>{state}</strong></span>
+    {workspace === 'real' && market?.connected && <span className="live-meta">
+      {market.credits_used.toLocaleString()} / {market.daily_credits.toLocaleString()} credits today
+      <span className="live-meter" aria-hidden><span style={{ width: `${Math.min(100, market.daily_credits ? market.credits_used / market.daily_credits * 100 : 0)}%` }} /></span>
+    </span>}
+    {venues > 0 && <span className="live-meta">{openMarkets} of {venues} market{venues === 1 ? '' : 's'} open</span>}
+  </a>
+}
+
 function Sidebar({
-  active, collapsed, open, onClose, onCollapse, workspace, setWorkspace,
+  active, collapsed, open, onClose, onCollapse, workspace, setWorkspace, data,
 }: {
+  data: Portfolio | null
   active: string
   collapsed: boolean
   open: boolean
@@ -70,6 +92,7 @@ function Sidebar({
             ))}
           </nav>
           <div className="sidebar-bottom">
+            {!collapsed && <LiveCard data={data} workspace={workspace} />}
             <nav className="sidebar-nav" aria-label="Preferences">
               <a href="#settings" title="Settings" onClick={onClose} aria-current={active === 'settings' ? 'page' : undefined}>
                 <Settings2 size={18} strokeWidth={1.75} /><span>Settings</span>
@@ -105,7 +128,8 @@ export default function App() {
   const [mediaDark, setMediaDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches)
   const [displayTheme] = useState<'dark' | 'light'>(() =>
     localStorage.getItem('europortfolio-display-theme') === 'dark' ? 'dark' : 'light')
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState<{ message: string; action?: NoticeAction } | null>(null)
+  const [palette, setPalette] = useState(false)
   const [saving, setSaving] = useState(false)
   const refreshVersion = useRef(0)
   const latestWorkspace = useRef(workspace)
@@ -122,19 +146,19 @@ export default function App() {
       return earliest === null || transaction.date < earliest ? transaction.date : earliest
     }, null) : null
   const ecbScope = firstFxDate && data ? `${data.summary.as_of}/${firstFxDate}` : null
-  const marketScope = workspace === 'real' && data?.market_data?.connected
+  const marketScope = workspace === 'real' && data?.market_data?.connected && data.settings.auto_refresh !== false
     ? JSON.stringify([
       data.settings.base_currency, data.settings.benchmark_ticker, data.settings.benchmark_exchange,
       data.holdings.map(({ ticker, exchange, currency }) => [ticker, exchange, currency]).sort(),
       data.summary.cash_breakdown.map(({ currency }) => currency).sort(),
     ])
     : null
-  const streaming = Boolean(marketScope && data?.settings.stream_market_data)
+  const streaming = Boolean(workspace === 'real' && data?.market_data?.connected && data?.settings.stream_market_data)
 
-  const notify = useCallback((message: string) => {
+  const notify = useCallback((message: string, action?: NoticeAction) => {
     window.clearTimeout(toastTimer.current)
-    setNotice(message)
-    toastTimer.current = window.setTimeout(() => setNotice(''), 4500)
+    setNotice({ message, action })
+    toastTimer.current = window.setTimeout(() => setNotice(null), action ? 7000 : 4500)
   }, [])
 
   const refresh = useCallback(async () => {
@@ -170,6 +194,25 @@ export default function App() {
     }
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setMobileOpen(false)
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setPalette(open => !open)
+        return
+      }
+      const target = event.target as HTMLElement | null
+      const typing = target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+      if (typing || event.metaKey || event.ctrlKey || event.altKey || document.querySelector('[role="dialog"]')) return
+      const number = Number(event.key)
+      if (number >= 1 && number <= pages.length) {
+        event.preventDefault()
+        window.location.hash = pages[number - 1].id
+      } else if (event.key.toLowerCase() === 'n') {
+        event.preventDefault()
+        window.dispatchEvent(new Event('europortfolio:add'))
+      } else if (event.key === '/') {
+        event.preventDefault()
+        setPalette(true)
+      }
     }
     window.addEventListener('hashchange', handleHash)
     window.addEventListener('keydown', handleKey)
@@ -276,6 +319,10 @@ export default function App() {
   }, [streaming, refresh])
 
   useEffect(() => {
+    document.documentElement.dataset.reduceMotion = data?.settings.reduce_motion ? 'true' : 'false'
+  }, [data?.settings.reduce_motion])
+
+  useEffect(() => {
     document.documentElement.dataset.theme = theme
     localStorage.setItem('europortfolio-display-theme', theme)
   }, [theme])
@@ -302,6 +349,70 @@ export default function App() {
     else window.location.hash = 'transactions?new=1'
   }
 
+  const addRef = useRef(addTransaction)
+  addRef.current = addTransaction
+  useEffect(() => {
+    const listener = () => { if (latestWorkspace.current && document.visibilityState === 'visible') addRef.current() }
+    window.addEventListener('europortfolio:add', listener)
+    return () => window.removeEventListener('europortfolio:add', listener)
+  }, [])
+
+  async function refreshPricesNow() {
+    if (!data?.market_data?.connected) {
+      window.location.hash = 'settings?section=market'
+      notify('Connect a Twelve Data key to refresh prices.')
+      return
+    }
+    try {
+      const result = await api<{ cached: boolean; retry_after_s?: number; attempted?: number }>('/market-data/refresh', 'real', { method: 'POST' })
+      await refresh()
+      notify(result.cached && result.retry_after_s
+        ? `Prices are current. Next update in ${Math.ceil(result.retry_after_s / 60)} min.`
+        : `Prices updated${result.attempted ? ` (${result.attempted} quote${result.attempted === 1 ? '' : 's'})` : ''}.`)
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Prices could not be refreshed.')
+    }
+  }
+
+  async function undoLast() {
+    try {
+      await api('/transactions/undo', workspace, { method: 'POST' })
+      await refresh()
+      notify('Undid the last change.')
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Nothing to undo.')
+    }
+  }
+
+  const commands = useMemo<Command[]>(() => {
+    const list: Command[] = [
+      { id: 'add', group: 'Actions', label: 'Add transaction', hint: 'N', icon: Plus, keywords: 'buy sell dividend deposit new', run: () => addRef.current() },
+      { id: 'add-stock', group: 'Actions', label: 'Add stock', icon: Plus, keywords: 'buy new position', run: () => { window.location.hash = 'transactions?new=stock' } },
+      { id: 'theme', group: 'Actions', label: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', icon: theme === 'dark' ? Sun : Moon, keywords: 'appearance mode', run: () => void savePreferenceRef.current({ theme: theme === 'dark' ? 'light' : 'dark' }) },
+      { id: 'export', group: 'Actions', label: 'Export transactions as CSV', icon: Download, keywords: 'download backup', run: () => { window.location.href = apiUrl('/transactions/csv', workspace) } },
+      { id: 'workspace', group: 'Actions', label: workspace === 'demo' ? 'Return to personal portfolio' : 'Open fictional demo', icon: FlaskConical, keywords: 'workspace demo real', run: () => setWorkspaceRef.current(workspace === 'demo' ? 'real' : 'demo') },
+    ]
+    if (workspace === 'real') list.splice(2, 0, { id: 'prices', group: 'Actions', label: 'Refresh prices now', icon: RefreshCw, keywords: 'quotes market update', run: () => void refreshPricesRef.current() })
+    if (data?.can_undo) list.push({ id: 'undo', group: 'Actions', label: 'Undo last change', icon: Undo2, run: () => void undoRef.current() })
+    pages.forEach((item, index) => list.push({ id: `page-${item.id}`, group: 'Pages', label: item.label, hint: String(index + 1), icon: item.icon, run: () => { window.location.hash = item.id } }))
+    for (const holding of data?.holdings ?? []) {
+      list.push({
+        id: `holding-${holding.holding_key}`, group: 'Holdings', label: holding.ticker, hint: holding.name || holding.exchange, holding,
+        keywords: `${holding.name} ${holding.exchange} ${holding.isin}`,
+        run: () => { window.location.hash = `holdings?asset=${encodeURIComponent(holding.holding_key)}` },
+      })
+    }
+    return list
+  }, [data, theme, workspace])
+  const savePreferenceRef = useRef(savePreference)
+  savePreferenceRef.current = savePreference
+  const setWorkspaceRef = useRef(setWorkspace)
+  setWorkspaceRef.current = setWorkspace
+  const refreshPricesRef = useRef(refreshPricesNow)
+  refreshPricesRef.current = refreshPricesNow
+  const undoRef = useRef(undoLast)
+  undoRef.current = undoLast
+
   function collapseSidebar() {
     const next = !collapsed
     setCollapsed(next)
@@ -316,7 +427,7 @@ export default function App() {
         document.getElementById('main-content')?.focus()
       }}>Skip to content</a>
       <Sidebar active={page.id} collapsed={collapsed} open={mobileOpen} onClose={() => setMobileOpen(false)}
-        onCollapse={collapseSidebar} workspace={workspace} setWorkspace={setWorkspace} />
+        onCollapse={collapseSidebar} workspace={workspace} setWorkspace={setWorkspace} data={data} />
       <div className="app-content">
         <header className={scrolled ? "topbar scrolled" : "topbar"}>
           <div className="topbar-left">
@@ -325,6 +436,9 @@ export default function App() {
             <span className="topbar-context">Portfolio</span><span className="breadcrumb-separator">/</span><span className="topbar-page">{page.label}</span>
           </div>
           <div className="topbar-actions">
+            <button className="search-button" type="button" onClick={() => setPalette(true)} disabled={!data} aria-label="Search and commands" title="Search (⌘K)">
+              <Search size={15} aria-hidden /><span>Search</span><kbd>⌘K</kbd>
+            </button>
             {workspace === 'demo' && <button className="demo-pill" type="button" onClick={() => setWorkspace('real')} aria-label="Fictional demo" title="Return to personal portfolio">
               <FlaskConical size={14} aria-hidden /><span className="demo-label">Fictional demo</span><span className="demo-label-short" aria-hidden>Demo</span><X className="demo-exit" size={12} aria-hidden />
             </button>}
@@ -359,7 +473,14 @@ export default function App() {
             : !failure && <div className="loading-view" role="status"><span className="spinner" /><p>Loading portfolio…</p></div>}
         </main>
       </div>
-      {notice && <div className="toast" role="status"><span>{notice}</span><button className="icon-button" aria-label="Dismiss message" onClick={() => setNotice('')}><X size={16} /></button></div>}
+      {notice && <div className="toast" role="status"><span>{notice.message}</span>
+        {notice.action && <button className="text-button toast-action" type="button" onClick={() => {
+          const action = notice.action
+          setNotice(null)
+          void action?.run()
+        }}>{notice.action.label}</button>}
+        <button className="icon-button" aria-label="Dismiss message" onClick={() => setNotice(null)}><X size={16} /></button></div>}
+      {palette && data && <CommandPalette commands={commands} colors={data.settings.asset_colors} onClose={() => setPalette(false)} />}
     </div>
   )
 }

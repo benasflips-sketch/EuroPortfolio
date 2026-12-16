@@ -22,3 +22,8 @@ export async function api<T>(path: string, workspace: Workspace, options: Reques
   if (response.status === 204) return undefined as T
   return response.json()
 }
+
+/** Saves a partial settings change on top of the current settings. */
+export async function saveSettings<T extends object>(workspace: Workspace, current: T, update: Partial<T>) {
+  await api('/settings', workspace, { method: 'PUT', body: JSON.stringify({ ...current, ...update }) })
+}

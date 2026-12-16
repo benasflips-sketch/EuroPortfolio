@@ -1,4 +1,4 @@
-import { lazy, Suspense, useId, useState } from 'react'
+import { lazy, Suspense, useEffect, useId, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { ArrowRight, ChartNoAxesCombined, CircleAlert, FlaskConical, Plus } from 'lucide-react'
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -11,7 +11,9 @@ import { SegmentThumb } from './SegmentThumb'
 import './ledger.css'
 import { CURRENCIES } from './types'
 import { ChangeNote } from './ChangeNote'
-import type { Currency, DecimalValue, PageProps } from './types'
+import type { Currency, DecimalValue, MarketSession, PageProps } from './types'
+import { priceSeries, Sparkline } from './ui/Sparkline'
+import { TickerIcon } from './ui/TickerIcon'
 
 const PnLCharts = lazy(() => import('./PnLCharts'))
 
@@ -194,8 +196,8 @@ function ValueChart({ data, period, setPeriod }: Pick<PageProps, 'data'> & {
             onMouseLeave={() => setScrubbed(null)}>
             <defs>
               <linearGradient id={fillId} x1="0" x2="0" y1="0" y2="1">
-                <stop offset="0%" stopColor="var(--chart-primary)" stopOpacity={0.17} />
-                <stop offset="100%" stopColor="var(--chart-primary)" stopOpacity={0.015} />
+                <stop offset="0%" stopColor="var(--chart-line)" stopOpacity={0.13} />
+                <stop offset="100%" stopColor="var(--chart-line)" stopOpacity={0} />
               </linearGradient>
             </defs>
             <CartesianGrid vertical={false} stroke="var(--border)" />
@@ -205,10 +207,10 @@ function ValueChart({ data, period, setPeriod }: Pick<PageProps, 'data'> & {
               interval="preserveStartEnd" tick={{ fill: 'var(--muted)', fontSize: 11 }}
               tickFormatter={(value: string) => shortDate.format(new Date(`${value}T00:00:00Z`))} />
             <Tooltip isAnimationActive={false} cursor={{ stroke: 'var(--faint)', strokeWidth: 1 }} content={() => null} />
-            <Area type="linear" dataKey="chartValue" stroke="var(--chart-primary)" strokeWidth={2}
+            <Area type="linear" dataKey="chartValue" stroke="var(--chart-line)" strokeWidth={2}
               fill={`url(#${fillId})`} fillOpacity={1} connectNulls={false} isAnimationActive={false}
-              dot={values.length === 1 ? { r: 4, fill: 'var(--chart-primary)' } : false}
-              activeDot={{ r: 4, fill: 'var(--chart-primary)', stroke: 'var(--panel)', strokeWidth: 2 }} />
+              dot={values.length === 1 ? { r: 4, fill: 'var(--chart-line)' } : false}
+              activeDot={{ r: 4, fill: 'var(--chart-line)', stroke: 'var(--panel)', strokeWidth: 2 }} />
             <Line type="linear" dataKey="chartContributions" stroke="var(--chart-secondary)" strokeWidth={1.4}
               strokeDasharray="4 4" dot={false} connectNulls={false} isAnimationActive={false} />
           </ComposedChart>
@@ -269,6 +271,46 @@ function Allocation({ data }: Pick<PageProps, 'data'>) {
   </section>
 }
 
+function countdown(target: string | null, now: number) {
+  if (!target) return ''
+  const minutes = Math.max(0, Math.round((Date.parse(target) - now) / 60000))
+  const days = Math.floor(minutes / 1440)
+  const hours = Math.floor((minutes % 1440) / 60)
+  const rest = minutes % 60
+  return days ? `${days}d ${hours}h` : hours ? `${hours}h ${rest}m` : `${rest}m`
+}
+
+function Markets({ sessions }: { sessions: MarketSession[] }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(timer)
+  }, [])
+  return <section className="panel markets-panel">
+    <div className="panel-heading">
+      <h2 className="panel-title">Markets</h2>
+      <span className="panel-subtitle">{sessions.filter(item => item.open).length} of {sessions.length} open</span>
+    </div>
+    <ul className="markets-list">
+      {sessions.map(session => {
+        const progress = session.open && session.opens_at && session.closes_at
+          ? Math.min(1, Math.max(0, (now - Date.parse(session.opens_at)) / (Date.parse(session.closes_at) - Date.parse(session.opens_at))))
+          : 0
+        return <li key={session.mic}>
+          <i className={`market-dot ${session.open ? 'open' : ''}`} aria-hidden />
+          <span className="market-name"><strong>{session.name}</strong><small>{session.city}</small></span>
+          <span className="market-time">
+            <strong>{session.open ? 'Open' : 'Closed'}</strong>
+            <small>{session.open ? `closes in ${countdown(session.closes_at, now)}` : session.opens_at ? `opens in ${countdown(session.opens_at, now)}` : ''}</small>
+          </span>
+          <span className="market-track" aria-hidden><span style={{ width: `${progress * 100}%` }} /></span>
+        </li>
+      })}
+    </ul>
+    <p className="markets-note">Regular sessions; public holidays are not shown.</p>
+  </section>
+}
+
 export function Dashboard(props: PageProps) {
   const [period, setPeriod] = useState<Period>('6M')
   const [adjustingCash, setAdjustingCash] = useState(false)
@@ -276,6 +318,11 @@ export function Dashboard(props: PageProps) {
   const { data, workspace, setWorkspace, refresh, notify } = props
   const { summary, settings, holdings, pnl } = data
   const { base_currency: currency, number_locale: locale } = settings
+  const sparkStart = (() => {
+    const date = new Date(`${summary.as_of}T00:00:00Z`)
+    date.setUTCDate(date.getUTCDate() - 30)
+    return date.toISOString().slice(0, 10)
+  })()
   const top = [...holdings].sort((a, b) => (chartNumber(b.value) ?? -Infinity) - (chartNumber(a.value) ?? -Infinity)).slice(0, 5)
   const hasMissingMarketPrice = holdings.some(holding => holding.price === null)
   const signedValue = (value: DecimalValue) => signedMoney(value, currency, locale)
@@ -364,17 +411,22 @@ export function Dashboard(props: PageProps) {
         {top.length > 0 ? <div className="table-scroll">
           <table className="data-table holdings-overview-table">
             <thead><tr>
-              <th>Asset</th><th className="overview-price">Market price</th><th>Market value</th>
+              <th>Asset</th><th className="overview-spark" aria-label="30-day price trend" /><th className="overview-price">Market price</th>
+              <th title="Price move since the previous close, in your currency">Today</th><th>Market value</th>
               <th scope="col" title="Unrealized gain or loss at the purchase exchange rates, including buy fees">P&amp;L</th>
               <th scope="col" title="Unrealized gain or loss including currency movements and buy fees">After FX P&amp;L</th>
               <th className="overview-weight">Weight</th>
             </tr></thead>
-            <tbody>{top.map((row) => <tr key={row.holding_key}>
+            <tbody>{top.map((row) => <tr key={row.holding_key} className="clickable-row"
+              onClick={(event) => { if (!(event.target as HTMLElement).closest('a')) window.location.hash = `holdings?asset=${encodeURIComponent(row.holding_key)}` }}>
               <td><a href={`#holdings?asset=${encodeURIComponent(row.holding_key)}`} className="asset-identity">
-                <span className="asset-avatar">{row.ticker.slice(0, 2)}</span>
+                <TickerIcon ticker={row.ticker || row.isin} holdingKey={row.holding_key} colors={settings.asset_colors} />
                 <span><strong>{row.ticker}</strong><small>{row.name || row.exchange}</small></span>
               </a></td>
-              <td className="overview-price">{money(row.price, row.currency, locale)}</td><td>{moneyValue(row.value)}</td>
+              <td className="overview-spark"><Sparkline values={priceSeries(data.prices, row.ticker, row.exchange, row.currency, sparkStart)} /></td>
+              <td className="overview-price">{money(row.price, row.currency, locale)}</td>
+              <td className={signedClass(row.day_change ?? null)}>{row.day_change_pct == null ? '—' : signedPercent(row.day_change_pct, locale)}</td>
+              <td>{moneyValue(row.value)}</td>
               <HoldingPnl amount={row.unrealized_pnl_before_fx} rate={row.unrealized_return_before_fx_pct} currency={currency} locale={locale} />
               <HoldingPnl amount={row.unrealized} rate={row.base_return_pct} currency={currency} locale={locale} />
               <td className="overview-weight">{percent(row.weight, locale, 1)}</td>
@@ -382,7 +434,10 @@ export function Dashboard(props: PageProps) {
           </table>
         </div> : <div className="empty-holdings muted"><span>No open positions</span></div>}
       </section>
-      <Allocation data={data} />
+      <div className="dashboard-side">
+        <Allocation data={data} />
+        {data.markets && data.markets.length > 0 && <Markets sessions={data.markets} />}
+      </div>
     </div>
     <section className="panel portfolio-breakdown">
       <div className="panel-heading">

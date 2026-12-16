@@ -1,6 +1,6 @@
-import { ArrowDown, ArrowUp, ChartCandlestick, ChevronDown, ChevronRight, Columns3, Plus, Search, X } from 'lucide-react'
-import { Fragment, useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Columns3, Minus, PencilLine, Plus, Search, X } from 'lucide-react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import {
   Area, Bar, CartesianGrid, Cell, ComposedChart, Line, Pie, PieChart, ResponsiveContainer,
   Tooltip, XAxis, YAxis,
@@ -9,7 +9,13 @@ import { CHART_COLORS, chartNumber, dateLabel, money, number, percent, signedCla
 import { HoldingFxRate, HoldingLots, PositionPnlValue } from './HoldingLots'
 import { ChangeNote } from './ChangeNote'
 import { SegmentThumb } from './SegmentThumb'
+import { selectHistory } from './history'
+import { api } from './api'
 import type { DecimalValue, PageProps } from './types'
+import { Heatmap } from './ui/Heatmap'
+import { IconColorButton } from './ui/IconColor'
+import { priceSeries, Sparkline } from './ui/Sparkline'
+import { TickerIcon } from './ui/TickerIcon'
 import './insights.css'
 
 type Portfolio = PageProps['data']
@@ -36,21 +42,14 @@ const transactionLabels: Record<string, string> = {
   split: 'Stock split',
 }
 
-const chartVenues: Record<string, string> = {
-  NASDAQ: 'NASDAQ',
-  NYSE: 'NYSE',
-  XNAS: 'NASDAQ',
-  XNGS: 'NASDAQ',
-  XNMS: 'NASDAQ',
-  XNCM: 'NASDAQ',
-  XNYS: 'NYSE',
+function tradeLink(action: 'buy' | 'sell', holding: Holding) {
+  return `#transactions?new=${action}&asset=${encodeURIComponent(holding.holding_key)}`
 }
 
-function holdingChartLink(holding: Holding) {
-  const venue = chartVenues[holding.exchange]
-  return venue && holding.ticker
-    ? `#market-charts?symbol=${encodeURIComponent(`${venue}:${holding.ticker}`)}`
-    : '#market-charts'
+function daysAgo(asOf: string, days: number) {
+  const date = new Date(`${asOf}T00:00:00Z`)
+  date.setUTCDate(date.getUTCDate() - days)
+  return date.toISOString().slice(0, 10)
 }
 
 const tooltipStyle = {
@@ -62,6 +61,7 @@ const tooltipStyle = {
 
 const holdingColumns = {
   unrealized: 'Open P&L and After FX P&L',
+  day_change: 'Today',
   value: 'Market value',
   currency: 'Trading currency',
   gross_cost: 'Acquisition cost (gross)',
@@ -95,10 +95,11 @@ const comparisonContexts: Record<ComparisonColumn, string | undefined> = {
 
 const columnOrder = Object.keys(holdingColumns) as HoldingColumn[]
 const defaultHoldingColumns: HoldingColumn[] = [
-  'unrealized', 'value', 'currency', 'gross_cost', 'local_return_pct', 'asset_pnl', 'currency_pnl', 'quantity', 'weight',
+  'unrealized', 'day_change', 'value', 'currency', 'gross_cost', 'local_return_pct', 'asset_pnl', 'currency_pnl', 'quantity', 'weight',
 ]
 const legacyHoldingColumnsStorage = 'europortfolio-holdings-columns-v1'
-const holdingColumnsStorage = 'europortfolio-holdings-columns-v2'
+const previousHoldingColumnsStorage = 'europortfolio-holdings-columns-v2'
+const holdingColumnsStorage = 'europortfolio-holdings-columns-v3'
 
 function isComparisonColumn(column: HoldingColumn): column is ComparisonColumn {
   return column === 'unrealized' || column === 'realized' || column === 'net_pnl'
@@ -108,6 +109,8 @@ function storedHoldingColumns() {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(holdingColumnsStorage) ?? 'null')
     if (Array.isArray(stored)) return columnOrder.filter(column => stored.includes(column))
+    const previous: unknown = JSON.parse(localStorage.getItem(previousHoldingColumnsStorage) ?? 'null')
+    if (Array.isArray(previous)) return columnOrder.filter(column => column === 'day_change' || previous.includes(column))
     const legacy: unknown = JSON.parse(localStorage.getItem(legacyHoldingColumnsStorage) ?? 'null')
     if (Array.isArray(legacy)) return columnOrder.filter(column => column === 'unrealized' || legacy.includes(column))
   } catch {
@@ -131,8 +134,7 @@ function formatters(data: Portfolio) {
       notation: 'compact', maximumFractionDigits: 1,
     }).format(value),
     period: (value: string) => data.settings.date_format !== 'iso' && /^\d{4}-\d{2}$/.test(value)
-      ? new Intl.DateTimeFormat(locale, { month: 'short', year: '2-digit', timeZone: 'UTC' })
-        .format(new Date(value + '-01T00:00:00Z'))
+      ? `${new Intl.DateTimeFormat(locale, { month: 'short', timeZone: 'UTC' }).format(new Date(value + '-01T00:00:00Z'))} ’${value.slice(2, 4)}`
       : value,
   }
 }
@@ -299,9 +301,10 @@ function TradingBreakdown({ holding, profit }: { holding: Holding; profit: Forma
   )
 }
 
-function HoldingDialog({ holding, data, close }: { holding: Holding; data: Portfolio; close: () => void }) {
+function HoldingDialog({ holding, data, close, workspace }: { holding: Holding; data: Portfolio; close: () => void; workspace: PageProps['workspace'] }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const { cash, profit, quantity, ratio, signedRatio, date, localMoney } = formatters(data)
+  const series = priceSeries(data.prices, holding.ticker, holding.exchange, holding.currency, daysAgo(data.summary.as_of, 90))
   const transactions = data.transactions.filter(transaction => (
     `${(transaction.ticker || transaction.isin || '').trim().toUpperCase()}@${(transaction.exchange || '').trim().toUpperCase()}`
       === holding.holding_key
@@ -322,14 +325,23 @@ function HoldingDialog({ holding, data, close }: { holding: Holding; data: Portf
     >
       <div className="insights-dialog-content">
         <header className="insights-dialog-header">
-          <div>
-            <div className="insights-holding-id">{holding.ticker || holding.isin}{holding.exchange ? ` · ${holding.exchange}` : ''}</div>
-            <h2 id="insights-holding-title">{holding.name || holding.ticker || holding.isin}</h2>
-            <p className="muted">{[holding.asset_type, holding.sector, holding.country, holding.currency].filter(Boolean).join(' · ')}</p>
-            <a className="text-button insights-holding-chart-link" href={holdingChartLink(holding)}>
-              <ChartCandlestick size={15} aria-hidden="true" /> Market chart
-            </a>
+          <div className="insights-holding-head">
+            <TickerIcon ticker={holding.ticker || holding.isin} holdingKey={holding.holding_key} colors={data.settings.asset_colors} size={44} />
+            <div>
+              <div className="insights-holding-id">{holding.ticker || holding.isin}{holding.exchange ? ` · ${holding.exchange}` : ''}</div>
+              <h2 id="insights-holding-title">{holding.name || holding.ticker || holding.isin}</h2>
+              <p className="muted">{[holding.asset_type, holding.sector, holding.country, holding.currency].filter(Boolean).join(' · ')}</p>
+              <div className="holding-actions">
+                <a className="button small primary" href={tradeLink('buy', holding)}><Plus size={14} aria-hidden /> Buy more</a>
+                <a className="button small" href={tradeLink('sell', holding)}><Minus size={14} aria-hidden /> Sell</a>
+                {workspace === 'real' && <a className="button small" href={`#settings?quote=${encodeURIComponent(holding.holding_key)}`}><PencilLine size={14} aria-hidden /> Enter price</a>}
+              </div>
+            </div>
           </div>
+          {series.length > 1 && <div className="insights-holding-spark" title="Stored closing prices, last 90 days">
+            <Sparkline values={series} width={160} height={48} />
+            <small>{localMoney(holding.price, holding.currency)} · 90 days</small>
+          </div>}
           <button type="button" className="icon-button" aria-label="Close holding" onClick={() => dialog.current?.close()}>
             <X size={19} />
           </button>
@@ -438,7 +450,11 @@ function holdingValues(
       </>
     ) : <span className="insights-data-status">FX unavailable</span>
   )
+  const dayPct = holding.day_change_pct ?? null
   return {
+    day_change: holding.day_change == null
+      ? <span className="muted" title="Needs today's and the previous close">—</span>
+      : <span className={signedClass(holding.day_change)}>{profit(holding.day_change)}<small>{signedRatio(dayPct)}</small></span>,
     value: positionValue,
     currency: holding.currency,
     gross_cost: cash(holding.gross_cost),
@@ -471,12 +487,13 @@ function holdingValues(
   }
 }
 
-export function Holdings({ data, workspace }: PageProps) {
+export function Holdings({ data, workspace, refresh, notify }: PageProps) {
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<{ key: 'name' | 'value' | 'weight'; ascending: boolean }>({ key: 'value', ascending: false })
   const [selected, setSelected] = useState(holdingFromLocation)
   const [pickedColumns, setPickedColumns] = useState(storedHoldingColumns)
   const [expanded, setExpanded] = useState<string[]>([])
+  const [view, setView] = useState<'table' | 'heatmap'>(() => sessionStorage.getItem('europortfolio-holdings-view') === 'heatmap' ? 'heatmap' : 'table')
   const columns = columnOrder.filter(column => pickedColumns.includes(column))
   const columnCount = 1 + columns.length + columns.filter(isComparisonColumn).length
   useEffect(() => {
@@ -504,6 +521,8 @@ export function Holdings({ data, workspace }: PageProps) {
     const numeric = chartNumber(amount)
     return numeric === null || !cost ? null : String(numeric / cost)
   }
+  const dayTotal = sumOf(data.holdings.map(holding => holding.day_change ?? null))
+  const dayRate = dayTotal !== null && openValue ? String(dayTotal / (openValue - dayTotal)) : null
   const sales = data.transactions.filter(row => row.type === 'sell').length
   const salesNote = sales ? `from ${sales} sale${sales === 1 ? '' : 's'}` : 'No sales yet'
   const search = query.trim().toLowerCase()
@@ -575,6 +594,8 @@ export function Holdings({ data, workspace }: PageProps) {
       <div className="insights-stats insights-position-stats">
         <Statistic label="Open positions" value={quantity(data.holdings.length)}
           detail={openValue === null ? undefined : `${holdingFormat.cash(openValue)} market value`} />
+        <Statistic label="Today" value={dayTotal === null ? '—' : profit(dayTotal)} tone={dayTotal === null ? '' : signedClass(String(dayTotal))}
+          detail={dayTotal === null ? 'Needs two closing prices per holding' : <ChangeNote rate={dayRate} locale={locale}>price moves since the previous close</ChangeNote>} />
         <PnlStatistic label="Unrealized" before={data.pnl.unrealized_pnl_before_fx} after={data.pnl.unrealized_pnl} profit={profit}
           beforeNote={<ChangeNote rate={ratioOf(data.pnl.unrealized_pnl_before_fx, openCost)} locale={locale} />}
           afterNote={<ChangeNote rate={ratioOf(data.pnl.unrealized_pnl, openCost)} locale={locale} />} />
@@ -584,6 +605,13 @@ export function Holdings({ data, workspace }: PageProps) {
       <section className="panel insights-table-panel insights-position-panel">
         <div className="insights-panel-heading">
           <SectionTitle title="Open positions" detail={`Values in ${base}. P&L uses acquisition FX. After FX P&L includes currency movements. Both include fees.`} />
+          <div className="insights-segment" role="group" aria-label="Holdings view">
+            <SegmentThumb />
+            {(['table', 'heatmap'] as const).map(item => <button key={item} type="button" aria-pressed={view === item} onClick={() => {
+              setView(item)
+              sessionStorage.setItem('europortfolio-holdings-view', item)
+            }}>{item === 'table' ? 'Table' : 'Heatmap'}</button>)}
+          </div>
           <label className="insights-search">
             <Search size={16} aria-hidden="true" />
             <input className="field" placeholder="Search holdings" aria-label="Search holdings" value={query} onChange={event => setQuery(event.target.value)} />
@@ -603,7 +631,9 @@ export function Holdings({ data, workspace }: PageProps) {
             <a href="#settings" className="text-button">Manage FX rates</a>
           </div>
         )}
-        {holdings.length ? (
+        {view === 'heatmap' && holdings.length > 0 ? (
+          <Heatmap holdings={holdings} colors={data.settings.asset_colors} locale={locale} onSelect={setSelected} />
+        ) : holdings.length ? (
           <div className="table-scroll" tabIndex={0} role="region" aria-label="Open positions">
             <table className="data-table insights-table insights-holdings-table">
               <thead><tr>
@@ -642,7 +672,9 @@ export function Holdings({ data, workspace }: PageProps) {
                   return (
                     <Fragment key={holding.holding_key}>
                       <tr>
-                        <td>
+                        <td className="insights-asset-cell">
+                          <IconColorButton ticker={holding.ticker || holding.isin} holdingKey={holding.holding_key} settings={data.settings}
+                            workspace={workspace} refresh={refresh} notify={notify} />
                           <button type="button" className="insights-asset-button" onClick={() => setSelected(holding.holding_key)}>
                             <span><strong>{holding.name || holding.ticker || holding.isin}</strong><small>{[holding.ticker || holding.isin, holding.exchange].filter(Boolean).join(' · ')}</small></span>
                             <ChevronRight size={14} aria-hidden="true" />
@@ -691,7 +723,7 @@ export function Holdings({ data, workspace }: PageProps) {
           </div>
         )}
       </section>
-      {selectedHolding && <HoldingDialog holding={selectedHolding} data={data} close={closeHolding} />}
+      {selectedHolding && <HoldingDialog holding={selectedHolding} data={data} close={closeHolding} workspace={workspace} />}
     </div>
   )
 }
@@ -736,19 +768,113 @@ function AllocationChart({ items, cash, ratio }: { items: Allocation; cash: Form
   )
 }
 
-export function Analytics({ data }: PageProps) {
+const BENCH_COLORS: Record<string, string> = { portfolio: 'var(--chart-line)', msci_world: '#f5a524', sp500: '#bf5af2', custom: '#30b0c7' }
+const RANGES = ['3M', '6M', 'YTD', '1Y', 'ALL'] as const
+
+function BenchmarkPanel({ data }: { data: Portfolio }) {
+  const [range, setRange] = useState<(typeof RANGES)[number]>('1Y')
+  const [shown, setShown] = useState<string[]>(['portfolio', 'msci_world'])
+  const { date } = formatters(data)
+  const { benchmark_ticker, benchmark_exchange, base_currency } = data.settings
+  const customName = [benchmark_ticker, benchmark_exchange].filter(Boolean).join(' · ')
+  const options = [
+    { id: 'portfolio', name: 'Portfolio' },
+    ...(data.benchmarks ?? []).map(item => ({ id: item.id, name: item.name })),
+    ...(customName ? [{ id: 'custom', name: customName }] : []),
+  ]
+  const raw = (point: Portfolio['history'][number], id: string) => {
+    const value = id === 'portfolio' ? point.performance : id === 'custom' ? point.benchmark : point.benchmarks?.[id]
+    const numeric = chartNumber(value ?? null)
+    if (numeric === null) return null
+    return id === 'portfolio' || id === 'custom' ? 1 + numeric : numeric
+  }
+  const points = useMemo(() => {
+    const window = selectHistory(data.history, data.summary.as_of, range)
+    const active = shown.filter(id => options.some(option => option.id === id))
+    const start = window.find(point => active.every(id => raw(point, id) !== null))
+    if (!start) return []
+    return window.filter(point => point.date >= start.date).map(point => {
+      const row: ChartPoint = { period: point.date }
+      for (const id of active) {
+        const value = raw(point, id)
+        const first = raw(start, id)
+        row[id] = value === null || !first ? null : value / first - 1
+      }
+      return row
+    })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.history, data.summary.as_of, range, shown.join(), customName])
+  const last = points[points.length - 1]
+
+  return <section className="panel insights-panel insights-wide">
+    <div className="insights-panel-heading">
+      <SectionTitle title="Benchmark comparison" detail={`Price return in ${base_currency} from a common start. Portfolio uses time-weighted return.`} />
+      <div className="insights-segment" role="group" aria-label="Benchmark range">
+        <SegmentThumb />
+        {RANGES.map(item => <button key={item} type="button" aria-pressed={range === item} onClick={() => setRange(item)}>{item}</button>)}
+      </div>
+    </div>
+    <div className="bench-chips" role="group" aria-label="Series">
+      {options.map(option => {
+        const on = shown.includes(option.id)
+        const value = last?.[option.id]
+        return <button key={option.id} type="button" className="bench-chip" aria-pressed={on}
+          style={{ '--chip': BENCH_COLORS[option.id] ?? 'var(--accent)' } as CSSProperties}
+          onClick={() => setShown(on ? shown.filter(id => id !== option.id) : [...shown, option.id])}>
+          <i aria-hidden />{option.name}
+          {on && typeof value === 'number' && <span className={value >= 0 ? 'positive' : 'negative'}>{signedPercent(value, data.settings.number_locale)}</span>}
+        </button>
+      })}
+    </div>
+    {points.length > 1 ? <div className="insights-plot bench-plot">
+      <ResponsiveContainer width="100%" height="100%">
+        <ComposedChart data={points} margin={{ top: 10, right: 12, bottom: 4, left: 0 }}>
+          <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
+          <XAxis dataKey="period" tickFormatter={date} tick={{ fill: 'var(--muted)', fontSize: 11 }} tickMargin={10}
+            tickLine={false} axisLine={false} minTickGap={40} interval="preserveStartEnd" />
+          <YAxis tick={{ fill: 'var(--muted)', fontSize: 11 }} tickLine={false} axisLine={false} width={56} tickCount={5}
+            tickFormatter={(value: number) => percent(value, data.settings.number_locale, 0)} />
+          <Tooltip contentStyle={tooltipStyle} labelFormatter={value => date(String(value))}
+            formatter={(value, name) => [typeof value === 'number' ? signedPercent(value, data.settings.number_locale) : '—', options.find(option => option.id === name)?.name ?? name]} />
+          {shown.filter(id => options.some(option => option.id === id)).map(id => <Line key={id} type="linear" dataKey={id} name={id}
+            stroke={BENCH_COLORS[id] ?? 'var(--accent)'} strokeWidth={id === 'portfolio' ? 2.2 : 1.6} dot={false}
+            connectNulls isAnimationActive={false} className={id === 'portfolio' ? 'bench-glow' : undefined} />)}
+        </ComposedChart>
+      </ResponsiveContainer>
+    </div> : <div className="insights-chart-empty">{shown.length
+      ? 'A comparison needs portfolio valuations and benchmark prices for the same days. Benchmark history loads with the next price refresh.'
+      : 'Pick a series above.'}</div>}
+  </section>
+}
+
+function riskStats(history: Portfolio['history']) {
+  const levels = history.map(point => chartNumber(point.performance)).filter((value): value is number => value !== null).map(value => 1 + value)
+  const drawdowns = history.map(point => chartNumber(point.drawdown)).filter((value): value is number => value !== null)
+  const returns = levels.slice(1).map((value, index) => value / levels[index] - 1).filter(Number.isFinite)
+  let volatility: number | null = null
+  if (returns.length > 20) {
+    const mean = returns.reduce((a, b) => a + b, 0) / returns.length
+    const variance = returns.reduce((a, b) => a + (b - mean) ** 2, 0) / (returns.length - 1)
+    const first = history[0]?.date
+    const lastDate = history[history.length - 1]?.date
+    const years = first && lastDate ? (Date.parse(lastDate) - Date.parse(first)) / 31_557_600_000 : 0
+    const perYear = years > 0 ? (returns.length + 1) / years : 252
+    volatility = Math.sqrt(variance * perYear)
+  }
+  return { maxDrawdown: drawdowns.length ? Math.min(...drawdowns) : null, volatility }
+}
+
+export function Analytics({ data, workspace }: PageProps) {
   const [breakdown, setBreakdown] = useState<keyof typeof allocationLabels>('asset')
   const [selected, setSelected] = useState<string | null>(null)
   const { cash, ratio, date, period, axisMoney } = formatters(data)
-  const { benchmark_ticker, benchmark_exchange, base_currency } = data.settings
-  const benchmarkName = [benchmark_ticker, benchmark_exchange].filter(Boolean).join(' · ')
+  const { base_currency } = data.settings
+  const risk = riskStats(data.history)
   const performance = data.history.map(point => ({
     period: point.date,
     realized: chartNumber(point.realized),
     unrealized: chartNumber(point.unrealized),
     drawdown: chartNumber(point.drawdown),
-    benchmark: chartNumber(point.benchmark),
-    portfolio: chartNumber(point.benchmark_portfolio),
   }))
   const deposits = data.contributions.map(point => ({ period: point.month, amount: chartNumber(point.amount) }))
   const income = data.dividends.monthly.map(point => ({ period: point.name, net: chartNumber(point.net) }))
@@ -762,9 +888,14 @@ export function Analytics({ data }: PageProps) {
       <div className="insights-stats">
         <Statistic label="Time-weighted return" value={ratio(data.summary.twr)} tone={signedClass(data.summary.twr)} />
         <Statistic label="Money-weighted return (XIRR)" value={ratio(data.summary.xirr)} tone={signedClass(data.summary.xirr)} />
+        <Statistic label="Max drawdown" value={risk.maxDrawdown === null ? '—' : ratio(risk.maxDrawdown)} tone={risk.maxDrawdown ? 'negative' : ''}
+          detail="Largest fall from a previous peak" />
+        <Statistic label="Volatility" value={risk.volatility === null ? '—' : ratio(risk.volatility)}
+          detail={risk.volatility === null ? 'Needs about a month of valuations' : 'Annualised, from daily returns'} />
         <Statistic label="Currency effect" value={cash(data.summary.fx_effect)} tone={signedClass(data.summary.fx_effect)} />
       </div>
       <div className="insights-grid">
+        <BenchmarkPanel data={data} />
         <section className="panel insights-panel">
           <SectionTitle title="Portfolio allocation" detail={breakdown === 'currency'
             ? 'Positions and cash grouped by currency. Weights use absolute exposures.'
@@ -778,20 +909,6 @@ export function Analytics({ data }: PageProps) {
             ))}
           </div>
           <AllocationChart items={data.allocation[breakdown]} cash={cash} ratio={ratio} />
-        </section>
-        <section className="panel insights-panel">
-          <SectionTitle title="Benchmark comparison" detail={benchmarkName
-            ? `Portfolio time-weighted return and ${benchmarkName} price return in ${base_currency}.`
-            : 'Choose a benchmark in Settings to compare its price return with the portfolio.'} />
-          {data.benchmark_start && <p className="insights-chart-note">Common start {date(data.benchmark_start)}</p>}
-          <Chart
-            points={performance} empty="A comparison requires overlapping valuations and benchmark prices."
-            series={[
-              { key: 'portfolio', label: 'Portfolio', color: CHART_COLORS[0] },
-              { key: 'benchmark', label: benchmarkName || 'Benchmark', color: CHART_COLORS[1] },
-            ]}
-            format={ratio} date={date}
-          />
         </section>
         <section className="panel insights-panel">
           <SectionTitle title="Historical gains" detail={`Realized and unrealized gains in ${base_currency}`} />
@@ -856,61 +973,152 @@ export function Analytics({ data }: PageProps) {
           </div>
         ) : <div className="empty-state insights-empty">Add a trade to see individual asset performance.</div>}
       </section>
-      {active && <HoldingDialog holding={active} data={data} close={() => setSelected(null)} />}
+      {active && <HoldingDialog holding={active} data={data} close={() => setSelected(null)} workspace={workspace} />}
     </div>
   )
 }
 
-export function Dividends({ data }: PageProps) {
-  const [group, setGroup] = useState<'monthly' | 'yearly'>('monthly')
-  const { cash, quantity, date, period, axisMoney, localMoney } = formatters(data)
+const FORECAST_NOTE: Record<string, string> = {
+  unavailable: 'Upcoming dates need a Twelve Data plan with dividend data (Grow or higher).',
+  disconnected: 'Connect Twelve Data in Settings to load upcoming dividend dates.',
+  pending: 'Looking up upcoming dividend dates…',
+}
+
+function monthKey(date: Date) {
+  return date.toISOString().slice(0, 7)
+}
+
+export function Dividends({ data, workspace, refresh }: PageProps) {
+  const [group, setGroup] = useState<'monthly' | 'quarterly' | 'yearly'>('monthly')
+  const { cash, quantity, date, period, axisMoney, localMoney, ratio } = formatters(data)
   const { dividends, settings } = data
+  const forecast = data.dividend_forecast
+  const available = forecast?.status === 'available'
   const entries = [...dividends.entries].sort((left, right) => right.date.localeCompare(left.date))
-  const grouped = dividends[group].map(item => ({ period: item.name, net: chartNumber(item.net) }))
+  const asOf = new Date(`${data.summary.as_of}T00:00:00Z`)
+  const yearAgo = new Date(asOf)
+  yearAgo.setUTCFullYear(yearAgo.getUTCFullYear() - 1)
+  const received12 = dividends.entries
+    .filter(entry => entry.status === 'confirmed' && entry.date > yearAgo.toISOString().slice(0, 10) && entry.date <= data.summary.as_of)
+    .reduce<number | null>((sum, entry) => sum === null || entry.net_base === null ? null : sum + Number(entry.net_base), 0)
+  const expected = new Map((forecast?.monthly ?? []).map(item => [item.month, chartNumber(item.amount)]))
+  const looked = useRef(false)
+
+  useEffect(() => {
+    if (looked.current || workspace !== 'real' || !data.market_data?.connected) return
+    if (forecast?.status === 'unavailable') return
+    looked.current = true
+    void api<{ looked_up: number; remaining: number }>('/dividends/refresh', 'real', { method: 'POST' })
+      .then(result => result.looked_up ? refresh() : undefined)
+      .catch(() => undefined)
+  }, [workspace, data.market_data?.connected, forecast?.status, refresh])
+
+  const grouped = (() => {
+    const monthly = dividends.monthly.map(item => ({ period: item.name, net: chartNumber(item.net), expected: null as number | null }))
+    if (available) {
+      for (const [month, amount] of expected) {
+        const row = monthly.find(item => item.period === month)
+        if (row) row.expected = amount
+        else monthly.push({ period: month, net: null, expected: amount })
+      }
+      monthly.sort((a, b) => a.period.localeCompare(b.period))
+    }
+    if (group === 'monthly') return monthly
+    const buckets = new Map<string, { period: string; net: number | null; expected: number | null }>()
+    for (const row of monthly) {
+      const key = group === 'yearly' ? row.period.slice(0, 4) : `${row.period.slice(0, 4)} Q${Math.ceil(Number(row.period.slice(5, 7)) / 3)}`
+      const bucket = buckets.get(key) ?? { period: key, net: null, expected: null }
+      if (row.net !== null) bucket.net = (bucket.net ?? 0) + row.net
+      if (row.expected !== null) bucket.expected = (bucket.expected ?? 0) + row.expected
+      buckets.set(key, bucket)
+    }
+    return [...buckets.values()]
+  })()
+  const calendar = Array.from({ length: 12 }, (_, index) => {
+    const month = new Date(Date.UTC(asOf.getUTCFullYear(), asOf.getUTCMonth() + index, 1))
+    const key = monthKey(month)
+    const payers = (forecast?.upcoming ?? []).filter(item => item.ex_date.startsWith(key))
+    return { key, label: new Intl.DateTimeFormat(settings.number_locale, { month: 'short', timeZone: 'UTC' }).format(month), payers, amount: expected.get(key) ?? null }
+  })
+  const maxAsset = Math.max(1, ...dividends.by_asset.map(item => Math.abs(chartNumber(item.net) ?? 0)))
 
   return (
     <div className="insights-page">
       <header className="page-header">
         <div><h1>Dividends</h1><p>Track distributions, withholding taxes and converted income.</p></div>
+        <a className="button primary" href="#transactions?new=1&type=dividend"><Plus size={16} aria-hidden /> Record dividend</a>
       </header>
       <div className="insights-stats">
-        <Statistic label="Historical gross dividends" value={cash(dividends.gross)} />
-        <Statistic label="Total withholding tax" value={cash(dividends.tax)} />
-        <Statistic label="Historical net dividends" value={cash(dividends.net)} />
+        <Statistic label="Received, last 12 months" value={received12 === null ? '—' : cash(received12)} detail={`${cash(dividends.net)} net all time`} />
+        <Statistic label="Withholding tax" value={cash(dividends.tax)} />
+        <Statistic label="Forward yield" value={available && forecast?.yield != null ? ratio(forecast.yield) : '—'}
+          detail={available && forecast?.annual != null ? `${cash(forecast.annual)} expected next 12 months` : FORECAST_NOTE[forecast?.status ?? 'disconnected']} />
+        <Statistic label="Next payment" value={available && forecast?.next ? cash(forecast.next.amount) : '—'}
+          detail={available && forecast?.next ? `${forecast.next.ticker} · ex-date ${date(forecast.next.ex_date)}${forecast.next.estimated ? ' (expected)' : ''}` : available ? 'No payment expected in the next 12 months' : undefined} />
       </div>
       <div className="insights-grid">
-        <section className="panel insights-panel">
+        <section className="panel insights-panel insights-wide">
           <div className="insights-panel-heading">
-            <SectionTitle title="Dividend income" detail={`Confirmed net income in ${settings.base_currency}`} />
+            <SectionTitle title="Dividend income" detail={available ? `Net income in ${settings.base_currency}. Striped bars are expected payments.` : `Confirmed net income in ${settings.base_currency}`} />
             <div className="insights-segment" aria-label="Dividend reporting period">
               <SegmentThumb />
               <button type="button" aria-pressed={group === 'monthly'} onClick={() => setGroup('monthly')}>Monthly</button>
-              <button type="button" aria-pressed={group === 'yearly'} onClick={() => setGroup('yearly')}>Annual</button>
+              <button type="button" aria-pressed={group === 'quarterly'} onClick={() => setGroup('quarterly')}>Quarterly</button>
+              <button type="button" aria-pressed={group === 'yearly'} onClick={() => setGroup('yearly')}>Yearly</button>
             </div>
           </div>
-          <Chart
-            points={grouped} empty="Record a confirmed dividend to see income over time."
-            series={[{ key: 'net', label: 'Net income', color: CHART_COLORS[0] }]}
-            format={cash} axis={axisMoney} date={period} mode="bar"
-          />
+          {grouped.some(row => row.net !== null || row.expected !== null) ? <div className="insights-plot">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={grouped} margin={{ top: 10, right: 12, bottom: 4, left: 0 }}>
+                <defs>
+                  <pattern id="dividend-expected" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                    <rect width="6" height="6" fill="color-mix(in srgb, var(--accent) 18%, transparent)" />
+                    <line x1="0" y1="0" x2="0" y2="6" stroke="var(--accent)" strokeWidth="2.4" strokeOpacity=".55" />
+                  </pattern>
+                </defs>
+                <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
+                <XAxis dataKey="period" tickFormatter={period} tick={{ fill: 'var(--muted)', fontSize: 11 }} tickMargin={10}
+                  tickLine={false} axisLine={false} minTickGap={24} interval="preserveStartEnd" />
+                <YAxis tick={{ fill: 'var(--muted)', fontSize: 11 }} tickLine={false} axisLine={false} tickFormatter={axisMoney} width={56} tickCount={5} />
+                <Tooltip contentStyle={tooltipStyle} labelFormatter={value => period(String(value))}
+                  formatter={(value, name) => [cash(typeof value === 'number' ? value : null), name === 'expected' ? 'Expected' : 'Received']} />
+                <Bar dataKey="net" name="net" stackId="income" fill="var(--chart-line)" radius={[4, 4, 0, 0]} maxBarSize={26} isAnimationActive={false} />
+                {available && <Bar dataKey="expected" name="expected" stackId="income" fill="url(#dividend-expected)" radius={[4, 4, 0, 0]} maxBarSize={26} isAnimationActive={false} />}
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div> : <div className="insights-chart-empty">Record a confirmed dividend to see income over time.</div>}
         </section>
         <section className="panel insights-panel">
-          <SectionTitle title="Income by asset" detail={`Confirmed distributions in ${settings.base_currency}`} />
-          {dividends.by_asset.length ? (
-            <div className="table-scroll" tabIndex={0} role="region" aria-label="Dividend income by asset">
-              <table className="data-table insights-table">
-                <thead><tr><th scope="col">Asset</th><th scope="col">Gross</th><th scope="col">Tax</th><th scope="col">Fees</th><th scope="col">Net</th></tr></thead>
-                <tbody>
-                  {dividends.by_asset.map(item => (
-                    <tr key={item.name}>
-                      <td>{item.name}</td><td>{cash(item.gross)}</td><td>{cash(item.tax)}</td>
-                      <td>{cash(item.fee)}</td><td>{cash(item.net)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : <div className="insights-chart-empty">Recorded income will appear here by asset.</div>}
+          <SectionTitle title="Upcoming payments" detail={available ? 'Announced ex-dates, plus last year’s payments rolled forward' : undefined} />
+          {available ? (forecast?.upcoming.length ? <ul className="upcoming-list">
+            {forecast.upcoming.slice(0, 8).map(item => <li key={`${item.ticker}-${item.ex_date}`}>
+              <TickerIcon ticker={item.ticker} holdingKey={`${item.ticker}@${item.exchange}`} colors={settings.asset_colors} size={30} />
+              <span><strong>{item.ticker}</strong><small>{date(item.ex_date)}{item.estimated ? ' · expected' : ''}</small></span>
+              <span className="upcoming-amount"><strong>{cash(item.amount)}</strong><small>{localMoney(item.per_share, item.currency, 4)} × {quantity(item.quantity)}</small></span>
+            </li>)}
+          </ul> : <div className="insights-chart-empty">No payments expected in the next 12 months.</div>)
+            : <div className="insights-chart-empty"><strong>—</strong><p>{FORECAST_NOTE[forecast?.status ?? 'disconnected']}</p>
+              {forecast?.status !== 'pending' && workspace === 'real' && <a className="text-button" href="#settings?section=market">Market data settings</a>}</div>}
+        </section>
+        <section className="panel insights-panel">
+          <SectionTitle title="Income by asset" detail={`Confirmed net distributions in ${settings.base_currency}`} />
+          {dividends.by_asset.length ? <ul className="asset-bars">
+            {dividends.by_asset.map(item => <li key={item.name} title={`Gross ${cash(item.gross)} · tax ${cash(item.tax)} · fees ${cash(item.fee)}`}>
+              <span>{item.name}</span>
+              <span className="asset-bar-track"><span style={{ width: `${Math.abs(chartNumber(item.net) ?? 0) / maxAsset * 100}%` }} /></span>
+              <strong>{cash(item.net)}</strong>
+            </li>)}
+          </ul> : <div className="insights-chart-empty">Recorded income will appear here by asset.</div>}
+        </section>
+        <section className="panel insights-panel insights-wide">
+          <SectionTitle title="Payment calendar" detail="Next 12 months by ex-date" />
+          <div className="pay-calendar">
+            {calendar.map(month => <div key={month.key} className={month.payers.length ? 'paying' : ''}>
+              <span>{month.label}</span>
+              <strong>{available ? (month.amount ? cash(month.amount) : '·') : '—'}</strong>
+              <small>{month.payers.map(item => item.ticker).filter((ticker, index, all) => all.indexOf(ticker) === index).join(', ')}</small>
+            </div>)}
+          </div>
         </section>
       </div>
       <section className="panel insights-table-panel">

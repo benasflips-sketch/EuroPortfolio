@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- New design pass: plain black/grey backgrounds, 12px corners, a plain blue Add transaction button, and a quieter chart line.
+- ⌘K search for pages, holdings and actions (add, refresh prices, export CSV, switch theme or workspace, undo); shortcuts 1–6 and N; toasts can carry an Undo.
+- Holdings show company-coloured ticker icons (click to change the colour), today’s price change, a heatmap by total return, today or currency effect, and Buy more / Sell / Enter price actions that open a prefilled transaction.
+- Overview adds 30-day sparklines, today’s change per holding and a Markets card with open/close countdowns; the sidebar shows market-data status and credits.
+- Analytics compares the portfolio with MSCI World (EUNL) and S&P 500 (SXR8) in EUR, plus an optional custom benchmark, and adds max drawdown and volatility.
+- Dividends show forward yield, next payment, upcoming payments and a 12-month calendar from Twelve Data’s dividend data (paid plans); on other plans these show “—”.
+- Settings add automatic price updates on/off, reduce motion, and resetting icon colours.
+- Removed the TradingView Market charts page.
 - Apple-style interaction pass: buttons and navigation respond on press, segmented controls slide with an interruptible spring, the value chart can be scrubbed to read any date’s value and change, dialogs ease in, and the top bar shows its divider only after scrolling. Calmer number sizes (Classic), neutral summary and Holdings values with ▲/▼ change notes, and support for reduced motion, reduced transparency and increased contrast.
 - Explained a currency P&L mismatch: a foreign buy paid from cash never deposited leaves a negative foreign cash balance whose FX gain offsets the holding’s FX loss in attribution. Marking such buys as new money removes the offset.
 - Fixed cash going negative when buys were never funded: each buy or sell now says whether it used new money or cash in the portfolio, and a one-click fix marks existing unfunded buys as new money.

@@ -1,6 +1,6 @@
 import { ArrowDownToLine, ArrowUpRight, Database, Download, FileUp, FlaskConical, Globe, Plus, Radio, RefreshCw, SlidersHorizontal, Upload } from 'lucide-react'
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import { api } from './api'
+import { api, saveSettings } from './api'
 import { dateLabel, money, number } from './format'
 import { isoToday, LedgerDialog, saveDownload } from './LedgerDialog'
 import { CURRENCIES, QUOTE_CURRENCIES, type MarketDataStatus, type PageProps, type Price, type Rate, type SettingsData } from './types'
@@ -116,6 +116,14 @@ function LiveMarketData({ data, workspace, refresh, notify }: PageProps) {
     })
   }
 
+  function setAutoRefresh(enabled: boolean) {
+    void run('auto', async () => {
+      await saveSettings(workspace, data.settings, { auto_refresh: enabled })
+      await refresh()
+      notify(enabled ? 'Prices update automatically while the app is open.' : 'Automatic updates paused. Use Refresh quotes to update.')
+    })
+  }
+
   function setStreaming(enabled: boolean) {
     setPendingStream(enabled)
     void run('stream', async () => {
@@ -132,6 +140,15 @@ function LiveMarketData({ data, workspace, refresh, notify }: PageProps) {
     <SettingsPanel icon={<Radio size={19} />} title="Live market data" description="Refresh portfolio prices and FX rates through Twelve Data.">
       {market.connected && (
         <div className="ledger-settings-form market-data-status" aria-live="polite">
+          <div className="credit-meter" title="Twelve Data credits used today">
+            <span><strong>{market.credits_used.toLocaleString()}</strong> of {market.daily_credits.toLocaleString()} credits used today</span>
+            <span className="live-meter" aria-hidden><span style={{ width: `${Math.min(100, market.daily_credits ? market.credits_used / market.daily_credits * 100 : 0)}%` }} /></span>
+          </div>
+          <label>
+            <input type="checkbox" checked={data.settings.auto_refresh !== false} disabled={Boolean(busy)}
+              onChange={event => setAutoRefresh(event.target.checked)} /> Update prices automatically
+          </label>
+          <p className="ledger-help">Checks due quotes about every minute while the app is open. Off: prices only change when you refresh.</p>
           <label>
             <input type="checkbox" checked={streaming} disabled={Boolean(busy)}
               onChange={event => setStreaming(event.target.checked)} /> Stream live quotes
@@ -246,11 +263,16 @@ function Preferences({ data, workspace, refresh, notify }: PageProps) {
               <option value="manual">Manual history only</option>
             </select>
           </label>
+          <label className="ledger-field ledger-check">
+            <span>Motion</span>
+            <span><input type="checkbox" checked={Boolean(settings.reduce_motion)} onChange={event => update('reduce_motion', event.target.checked)} /> Reduce motion</span>
+            <small>Turns off chart and control animations.</small>
+          </label>
           <label className="ledger-field">
-            <span>Benchmark ticker</span>
+            <span>Custom benchmark ticker</span>
             <input maxLength={32} placeholder="Optional" value={settings.benchmark_ticker}
               onChange={event => update('benchmark_ticker', event.target.value.toUpperCase())} />
-            <small>Enter the ticker of an index or ETF with available price data.</small>
+            <small>Optional third line next to MSCI World and S&amp;P 500 in Analytics. Use an index or ETF with price data.</small>
           </label>
           <label className="ledger-field">
             <span>Benchmark exchange</span>
@@ -258,6 +280,14 @@ function Preferences({ data, workspace, refresh, notify }: PageProps) {
               onChange={event => update('benchmark_exchange', event.target.value.toUpperCase())} />
           </label>
         </div>
+        {Object.keys(data.settings.asset_colors ?? {}).length > 0 && <p className="ledger-help">
+          {Object.keys(data.settings.asset_colors ?? {}).length} holding icon{Object.keys(data.settings.asset_colors ?? {}).length === 1 ? ' has' : 's have'} a custom colour.{' '}
+          <button type="button" className="text-button" disabled={Boolean(busy)} onClick={() => void run('colors', async () => {
+            await saveSettings(workspace, data.settings, { asset_colors: {} })
+            await refresh()
+            notify('Icon colours reset to automatic.')
+          })}>Reset to automatic</button>
+        </p>}
         <ErrorMessage text={error} />
         <div className="ledger-settings-actions">
           <button type="submit" className="button primary" disabled={!changed || Boolean(busy)}>
@@ -607,13 +637,17 @@ function Backup({ workspace, refresh, notify, setWorkspace }: PageProps) {
 }
 
 export function Settings(props: PageProps) {
+  useEffect(() => {
+    const section = new URLSearchParams(window.location.hash.split('?', 2)[1]).get('section')
+    if (section === 'market') document.getElementById('market-data')?.scrollIntoView({ block: 'start' })
+  }, [])
   return (
     <div className="ledger-page" key={props.workspace}>
       <header className="page-header ledger-page-header">
         <div><h1>Settings</h1><p>Configure your portfolio, market data and local backups.</p></div>
       </header>
       <div className="ledger-settings-grid">
-        {props.workspace === 'real' && <LiveMarketData {...props} />}
+        {props.workspace === 'real' && <div id="market-data" className="settings-anchor"><LiveMarketData {...props} /></div>}
         <Preferences key={JSON.stringify(props.data.settings)} {...props} />
         <Prices {...props} />
         <Rates {...props} />

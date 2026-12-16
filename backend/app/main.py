@@ -223,6 +223,8 @@ def create_app(
             dividend_rows, dividend_status = demo_dividend_rows(transactions, calculations["holdings"], as_of), "available"
         else:
             dividend_rows, dividend_status = market.dividend_cache(workspace)
+            if dividend_status == "pending" and not any(row["ticker"] and row["exchange"] for row in calculations["holdings"]):
+                dividend_status = "available"  # Nothing to look up, so there is simply nothing upcoming.
         return jsonable_encoder({
             **calculations, "settings": settings, "workspace": workspace,
             "transactions": [display_transaction(tx) for tx in transactions],

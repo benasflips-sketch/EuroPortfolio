@@ -61,6 +61,9 @@ export interface SettingsData {
   date_format: 'locale' | 'iso'
   provider: 'manual' | 'ecb'
   stream_market_data?: boolean
+  auto_refresh?: boolean
+  reduce_motion?: boolean
+  asset_colors?: Record<string, string>
 }
 
 export interface AcquisitionLot {
@@ -140,6 +143,9 @@ export interface Holding {
   unrealized_currency_pnl: DecimalValue
   unrealized_pnl_before_fx: DecimalValue
   unrealized_return_before_fx_pct: DecimalValue
+  previous_price?: DecimalValue
+  day_change?: DecimalValue
+  day_change_pct?: DecimalValue
   lots: AcquisitionLot[]
 }
 
@@ -155,6 +161,7 @@ export interface HistoryPoint {
   performance: DecimalValue
   asset_pnl: DecimalValue
   currency_pnl: DecimalValue
+  benchmarks?: Record<string, DecimalValue>
 }
 
 export interface AllocationItem {
@@ -277,6 +284,47 @@ export interface Portfolio {
     by_asset: DividendGroup[]
   }
   contributions: { month: string; amount: DecimalValue }[]
+  benchmarks?: BenchmarkInfo[]
+  markets?: MarketSession[]
+  dividend_forecast?: DividendForecast
+}
+
+export interface BenchmarkInfo {
+  id: string
+  name: string
+  ticker: string
+  exchange: string
+}
+
+export interface MarketSession {
+  mic: string
+  name: string
+  city: string
+  open: boolean
+  opens_at: string | null
+  closes_at: string | null
+  progress: number | null
+}
+
+export interface UpcomingDividend {
+  ticker: string
+  exchange: string
+  name: string
+  ex_date: string
+  per_share: DecimalValue
+  currency: QuoteCurrency
+  quantity: DecimalValue
+  amount: DecimalValue
+  estimated: boolean
+}
+
+export interface DividendForecast {
+  status: 'available' | 'unavailable' | 'disconnected' | 'pending'
+  upcoming: UpcomingDividend[]
+  monthly: { month: string; amount: DecimalValue }[]
+  annual: DecimalValue
+  yield: DecimalValue
+  next: UpcomingDividend | null
 }
 
 export interface PageProps {
@@ -284,7 +332,12 @@ export interface PageProps {
   workspace: Workspace
   refresh: () => Promise<void>
   setWorkspace: (workspace: Workspace) => void
-  notify: (message: string) => void
+  notify: (message: string, action?: NoticeAction) => void
+}
+
+export interface NoticeAction {
+  label: string
+  run: () => void | Promise<void>
 }
 
 export interface ListingMatch {

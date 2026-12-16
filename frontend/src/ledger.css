@@ -258,7 +258,7 @@
 .ledger-dialog {
   background: var(--panel);
   border: 0;
-  border-radius: 20px;
+  border-radius: 14px;
   box-shadow: var(--shadow);
   color: var(--text);
   inset: 0;
@@ -669,3 +669,8 @@
 .ledger-segment button {
   padding-inline: 14px;
 }
+
+.ledger-field.ledger-check > span:nth-child(2) { display: flex; align-items: center; gap: 8px; min-height: 38px; color: var(--text); font-size: 14px; font-weight: 400; }
+.ledger-field.ledger-check input[type="checkbox"] { width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; background: none; border: 0; box-shadow: none; accent-color: var(--accent); }
+.settings-anchor { min-width: 0; scroll-margin-top: 70px; }
+.settings-anchor > .panel, .settings-anchor > section { height: 100%; }

@@ -16,7 +16,7 @@ A fresh installation opens an empty real portfolio in the light theme. Use the f
 - Use **Columns** in Holdings to show acquisition and current FX, local and reporting-currency returns, and P&L. Open a holding or expand its lot count to review purchase-level prices, exchange rates and valuations.
 - Review historical valuations, allocation, drawdown, dividends, time-weighted and money-weighted returns, and comparisons with a benchmark that has saved prices.
 - Connect Twelve Data to update stock prices and FX while the app is open. Enter or import prices manually and fetch historical ECB rates from Settings. Saved observations are available offline.
-- Use **Market charts** to view TradingView stock and FX charts. The chart loads when you select a symbol and ask to view it.
+- Press **⌘K** (or Ctrl+K) to search pages, holdings and actions; keys **1–6** switch pages and **N** adds a transaction.
 - Switch between light and dark themes, change the reporting currency and display formats, choose FIFO or weighted-average accounting, and back up or restore your portfolio locally.
 
 ![EuroPortfolio transaction ledger using the fictional demo portfolio](docs/screenshots/transactions.png)
@@ -57,7 +57,7 @@ Enable **Stream live quotes** in **Settings → Live market data** if your key s
 
 The app also checks about every five minutes. **Refresh quotes** checks on demand, subject to a short cooldown. Larger portfolios rotate through groups of up to eight observations to fit the provider’s per-minute allowance.
 
-The app keeps the latest observation per symbol or currency on each day. Current valuations and **After FX P&L** use those saved observations, with manual entries taking precedence on matching dates. ECB and manual data still supply historical FX, and you can import historical prices from CSV. Use **Market charts** for the separate TradingView display. [TradingView charting examples](https://github.com/tradingview/charting-library-examples)
+The app keeps the latest observation per symbol or currency on each day. Current valuations and **After FX P&L** use those saved observations, with manual entries taking precedence on matching dates. ECB and manual data still supply historical FX, and you can import historical prices from CSV.
 
 ## Development
 

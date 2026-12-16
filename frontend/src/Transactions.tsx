@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpDown, Copy, FileUp, List, Pencil, Plus, Redo2, Search, Trash2, Undo2 } from 'lucide-react'
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api, apiUrl } from './api'
 import { dateLabel, money, number } from './format'
 import { isoToday, LedgerDialog } from './LedgerDialog'
@@ -486,6 +486,8 @@ export function Transactions({ data, workspace, refresh, notify }: PageProps) {
   const [error, setError] = useState('')
   const { settings, transactions } = data
   const locale = settings.number_locale
+  const holdingsRef = useRef(data.holdings)
+  holdingsRef.current = data.holdings
 
   useEffect(() => {
     function openNew() {
@@ -495,10 +497,28 @@ export function Transactions({ data, workspace, refresh, notify }: PageProps) {
 
     function consumeAction() {
       const [route, queryString] = window.location.hash.split('?')
-      const action = new URLSearchParams(queryString).get('new')
-      if (route !== '#transactions' || (action !== '1' && action !== 'stock')) return
+      const params = new URLSearchParams(queryString)
+      const action = params.get('new')
+      if (route !== '#transactions' || !action || !['1', 'stock', 'buy', 'sell'].includes(action)) return
       setError('')
-      setEditor(newEditor(settings.base_currency, action === 'stock'))
+      const editor = newEditor(settings.base_currency, action === 'stock')
+      const type = action === 'buy' || action === 'sell' ? action : params.get('type')
+      if (type && ['buy', 'sell', 'dividend', 'deposit', 'withdrawal', 'fee', 'split'].includes(type)) {
+        editor.draft.type = type as Transaction['type']
+      }
+      // "Buy more" and "Sell" from Holdings arrive with the listing already chosen.
+      const holding = holdingsRef.current.find(item => item.holding_key === params.get('asset'))
+      if (holding) {
+        Object.assign(editor.draft, {
+          ticker: holding.ticker, exchange: holding.exchange, name: holding.name, isin: holding.isin,
+          currency: holding.currency, asset_type: holding.asset_type, sector: holding.sector, country: holding.country,
+        })
+        if (type === 'sell') editor.draft.external_cash = false
+        editor.title = type === 'sell' ? `Sell ${holding.ticker}` : type === 'dividend' ? `${holding.ticker} dividend` : `Buy more ${holding.ticker}`
+      } else if (type === 'dividend') {
+        editor.title = 'Record dividend'
+      }
+      setEditor(editor)
       window.history.replaceState(window.history.state, '', route)
     }
 
