@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api, apiUrl } from './api'
 import { dateLabel, money, number } from './format'
 import { isoToday, LedgerDialog } from './LedgerDialog'
+import { SegmentThumb } from './SegmentThumb'
 import { StockSearch } from './StockSearch'
 import { QUOTE_CURRENCIES, type ListingMatch, type PageProps, type Transaction, type Workspace } from './types'
 import './ledger.css'
@@ -280,6 +281,7 @@ function TransactionFields({ draft, setDraft, existing, settings, stock, workspa
         <div className="ledger-field ledger-field-wide">
           <span id="cash-flow-label">{draft.type === 'buy' ? 'Paid with' : 'Proceeds'}</span>
           <div className="small-segment ledger-segment" role="group" aria-labelledby="cash-flow-label">
+            <SegmentThumb />
             <button type="button" aria-pressed={draft.type === 'buy' ? draft.external_cash : !draft.external_cash}
               onClick={() => update('external_cash', draft.type === 'buy')}>
               {draft.type === 'buy' ? 'New money' : 'Keep as cash'}

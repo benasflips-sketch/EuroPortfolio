@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Apple-style interaction pass: buttons and navigation respond on press, segmented controls slide with an interruptible spring, the value chart can be scrubbed to read any date’s value and change, dialogs ease in, and the top bar shows its divider only after scrolling. Calmer number sizes (Classic), neutral summary and Holdings values with ▲/▼ change notes, and support for reduced motion, reduced transparency and increased contrast.
 - Explained a currency P&L mismatch: a foreign buy paid from cash never deposited leaves a negative foreign cash balance whose FX gain offsets the holding’s FX loss in attribution. Marking such buys as new money removes the offset.
 - Fixed cash going negative when buys were never funded: each buy or sell now says whether it used new money or cash in the portfolio, and a one-click fix marks existing unfunded buys as new money.
 - The dashboard summary now shows holdings, cash and total P&L separately; total portfolio value is holdings plus cash. Total P&L (at purchase exchange rates) and After FX P&L are both shown. Cash can be set to your broker’s balance with Adjust, recorded as an undoable deposit or withdrawal.

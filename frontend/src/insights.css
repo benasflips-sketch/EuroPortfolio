@@ -46,10 +46,10 @@
 }
 
 .insights-stat > strong {
-  font-size: clamp(1.3rem, 2vw, 1.65rem);
+  font-size: 22px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.014em;
   overflow-wrap: anywhere;
 }
 
@@ -66,8 +66,9 @@
 }
 
 .insights-pnl-stat dd {
-  font-size: clamp(1.05rem, 1.5vw, 1.3rem);
+  font-size: 17px;
   font-weight: 600;
+  letter-spacing: -0.008em;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -759,4 +760,12 @@
   .insights-asset-button svg {
     transition: none;
   }
+}
+
+.insights-stat-note,
+.insights-pnl-stat dd.insights-stat-note {
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
 }

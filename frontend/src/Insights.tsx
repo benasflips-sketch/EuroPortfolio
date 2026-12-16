@@ -7,7 +7,9 @@ import {
 } from 'recharts'
 import { CHART_COLORS, chartNumber, dateLabel, money, number, percent, signedClass, signedMoney, signedPercent } from './format'
 import { HoldingFxRate, HoldingLots, PositionPnlValue } from './HoldingLots'
-import type { PageProps } from './types'
+import { ChangeNote } from './ChangeNote'
+import { SegmentThumb } from './SegmentThumb'
+import type { DecimalValue, PageProps } from './types'
 import './insights.css'
 
 type Portfolio = PageProps['data']
@@ -215,27 +217,30 @@ function SectionTitle({ title, detail }: { title: string; detail?: string }) {
   )
 }
 
-function Statistic({ label, value, tone = '' }: { label: string; value: string; tone?: string }) {
+function Statistic({ label, value, tone = '', detail }: { label: string; value: string; tone?: string; detail?: ReactNode }) {
   return (
     <div className="panel insights-stat">
       <span>{label}</span>
       <strong className={tone}>{value}</strong>
+      {detail && <small className="insights-stat-note">{detail}</small>}
     </div>
   )
 }
 
-function PnlStatistic({ label, before, after, profit }: {
+function PnlStatistic({ label, before, after, profit, beforeNote, afterNote }: {
   label: string
   before: string | null
   after: string | null
   profit: Format
+  beforeNote?: ReactNode
+  afterNote?: ReactNode
 }) {
   return (
     <div className="panel insights-stat insights-pnl-stat">
       <span>{label}</span>
       <dl>
-        <div><dt>P&L</dt><dd className={signedClass(before)}>{profit(before)}</dd></div>
-        <div><dt>After FX P&L</dt><dd className={signedClass(after)}>{profit(after)}</dd></div>
+        <div><dt>P&L</dt><dd>{profit(before)}</dd>{beforeNote && <dd className="insights-stat-note">{beforeNote}</dd>}</div>
+        <div><dt>After FX P&L</dt><dd>{profit(after)}</dd>{afterNote && <dd className="insights-stat-note">{afterNote}</dd>}</div>
       </dl>
     </div>
   )
@@ -490,6 +495,17 @@ export function Holdings({ data, workspace }: PageProps) {
   }, [pickedColumns])
   const holdingFormat = formatters(data)
   const { profit, quantity } = holdingFormat
+  const locale = data.settings.number_locale
+  const sumOf = (values: DecimalValue[]) => values.some(value => chartNumber(value) === null)
+    ? null : values.reduce((total, value) => total + Number(value), 0)
+  const openValue = sumOf(data.holdings.map(holding => holding.value))
+  const openCost = sumOf(data.holdings.map(holding => holding.gross_cost))
+  const ratioOf = (amount: DecimalValue, cost: number | null) => {
+    const numeric = chartNumber(amount)
+    return numeric === null || !cost ? null : String(numeric / cost)
+  }
+  const sales = data.transactions.filter(row => row.type === 'sell').length
+  const salesNote = sales ? `from ${sales} sale${sales === 1 ? '' : 's'}` : 'No sales yet'
   const search = query.trim().toLowerCase()
   const holdings = data.holdings.filter(holding => [
     holding.name, holding.ticker, holding.isin, holding.exchange, holding.sector, holding.currency,
@@ -557,9 +573,13 @@ export function Holdings({ data, workspace }: PageProps) {
         </div>
       </header>
       <div className="insights-stats insights-position-stats">
-        <Statistic label="Open positions" value={quantity(data.holdings.length)} />
-        <PnlStatistic label="Unrealized" before={data.pnl.unrealized_pnl_before_fx} after={data.pnl.unrealized_pnl} profit={profit} />
-        <PnlStatistic label="Realized" before={data.pnl.realized_pnl_before_fx} after={data.pnl.realized_pnl} profit={profit} />
+        <Statistic label="Open positions" value={quantity(data.holdings.length)}
+          detail={openValue === null ? undefined : `${holdingFormat.cash(openValue)} market value`} />
+        <PnlStatistic label="Unrealized" before={data.pnl.unrealized_pnl_before_fx} after={data.pnl.unrealized_pnl} profit={profit}
+          beforeNote={<ChangeNote rate={ratioOf(data.pnl.unrealized_pnl_before_fx, openCost)} locale={locale} />}
+          afterNote={<ChangeNote rate={ratioOf(data.pnl.unrealized_pnl, openCost)} locale={locale} />} />
+        <PnlStatistic label="Realized" before={data.pnl.realized_pnl_before_fx} after={data.pnl.realized_pnl} profit={profit}
+          beforeNote={salesNote} afterNote={salesNote} />
       </div>
       <section className="panel insights-table-panel insights-position-panel">
         <div className="insights-panel-heading">
@@ -750,6 +770,7 @@ export function Analytics({ data }: PageProps) {
             ? 'Positions and cash grouped by currency. Weights use absolute exposures.'
             : undefined} />
           <div className="insights-segment" aria-label="Allocation grouping">
+            <SegmentThumb />
             {Object.entries(allocationLabels).map(([key, title]) => (
               <button type="button" key={key} aria-pressed={key === breakdown} onClick={() => setBreakdown(key as keyof typeof allocationLabels)}>
                 {title}
@@ -862,6 +883,7 @@ export function Dividends({ data }: PageProps) {
           <div className="insights-panel-heading">
             <SectionTitle title="Dividend income" detail={`Confirmed net income in ${settings.base_currency}`} />
             <div className="insights-segment" aria-label="Dividend reporting period">
+              <SegmentThumb />
               <button type="button" aria-pressed={group === 'monthly'} onClick={() => setGroup('monthly')}>Monthly</button>
               <button type="button" aria-pressed={group === 'yearly'} onClick={() => setGroup('yearly')}>Annual</button>
             </div>

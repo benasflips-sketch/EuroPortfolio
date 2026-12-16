@@ -186,6 +186,15 @@ export default function App() {
 
   useEffect(() => { void refresh().catch(() => undefined) }, [refresh])
 
+  // The top bar's divider only appears once content scrolls underneath it.
+  const [scrolled, setScrolled] = useState(false)
+  useEffect(() => {
+    const update = () => setScrolled(window.scrollY > 4)
+    update()
+    window.addEventListener('scroll', update, { passive: true })
+    return () => window.removeEventListener('scroll', update)
+  }, [])
+
   useEffect(() => {
     if (!ecbScope || attemptedEcbScope.current === ecbScope) return
     attemptedEcbScope.current = ecbScope
@@ -309,7 +318,7 @@ export default function App() {
       <Sidebar active={page.id} collapsed={collapsed} open={mobileOpen} onClose={() => setMobileOpen(false)}
         onCollapse={collapseSidebar} workspace={workspace} setWorkspace={setWorkspace} />
       <div className="app-content">
-        <header className="topbar">
+        <header className={scrolled ? "topbar scrolled" : "topbar"}>
           <div className="topbar-left">
             <button className="icon-button mobile-menu" type="button" onClick={() => setMobileOpen(!mobileOpen)}
               aria-label={mobileOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={mobileOpen}><Menu size={21} /></button>

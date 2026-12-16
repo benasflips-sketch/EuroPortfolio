@@ -1,14 +1,16 @@
 import { lazy, Suspense, useId, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { ArrowDownRight, ArrowRight, ArrowUpRight, ChartNoAxesCombined, CircleAlert, FlaskConical, Plus } from 'lucide-react'
+import { ArrowRight, ChartNoAxesCombined, CircleAlert, FlaskConical, Plus } from 'lucide-react'
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { chartNumber, dateLabel, money, percent, signedClass, signedMoney, signedPercent } from './format'
 import { historyTicks, PERIODS, selectHistory } from './history'
 import type { Period } from './history'
 import { api } from './api'
 import { isoToday, LedgerDialog } from './LedgerDialog'
+import { SegmentThumb } from './SegmentThumb'
 import './ledger.css'
 import { CURRENCIES } from './types'
+import { ChangeNote } from './ChangeNote'
 import type { Currency, DecimalValue, PageProps } from './types'
 
 const PnLCharts = lazy(() => import('./PnLCharts'))
@@ -97,6 +99,34 @@ function CashDialog({ data, workspace, refresh, notify, onClose }: Pick<PageProp
   </LedgerDialog>
 }
 
+/** The headline total; the decimal part is set quieter, like Wallet and Stocks. */
+function BalanceValue({ value, currency, locale }: { value: DecimalValue; currency: string; locale: string }) {
+  const numeric = chartNumber(value)
+  if (numeric === null) return <p className="balance-value">{money(value, currency, locale)}</p>
+  const parts = new Intl.NumberFormat(locale, { style: 'currency', currency }).formatToParts(numeric)
+  const split = parts.findIndex(part => part.type === 'decimal')
+  const whole = (split < 0 ? parts : parts.slice(0, split)).map(part => part.value).join('')
+  const fraction = split < 0 ? '' : parts.slice(split).map(part => part.value).join('')
+  return <p className="balance-value" aria-label={money(value, currency, locale)}>
+    {whole}{fraction && <span className="balance-fraction">{fraction}</span>}
+  </p>
+}
+
+function ChangeBadge({ amount, rate, label, currency, locale }: {
+  amount: DecimalValue
+  rate: DecimalValue
+  label: string
+  currency: string
+  locale: string
+}) {
+  const tone = signedClass(amount)
+  return <div className="balance-change">
+    {rate !== null && <span className={`change-badge ${tone}`}>{signedPercent(rate, locale)}</span>}
+    <strong className={tone}>{signedMoney(amount, currency, locale)}</strong>
+    <span>{label}</span>
+  </div>
+}
+
 function HoldingPnl({ amount, rate, currency, locale }: {
   amount: DecimalValue
   rate: DecimalValue
@@ -118,8 +148,7 @@ function ValueChart({ data, period, setPeriod }: Pick<PageProps, 'data'> & {
   const fillId = useId()
   const { base_currency: currency, number_locale: locale } = data.settings
   const { summary } = data
-  const dailyTone = signedClass(summary.daily_change)
-  const DailyArrow = dailyTone === 'positive' ? ArrowUpRight : dailyTone === 'negative' ? ArrowDownRight : null
+  const [scrubbed, setScrubbed] = useState<string | null>(null)
   const chartData = selectHistory(data.history, data.summary.as_of, period).map((point) => ({
     ...point, chartValue: chartNumber(point.value), chartContributions: chartNumber(point.net_contributions),
   }))
@@ -131,30 +160,38 @@ function ValueChart({ data, period, setPeriod }: Pick<PageProps, 'data'> & {
     timeZone: 'UTC',
   })
   const axisMoney = new Intl.NumberFormat(locale, { notation: 'compact', style: 'currency', currency, maximumFractionDigits: 1 })
+  // Scrubbing the chart drives the headline, like Stocks: value, date and change since the range start.
+  const hovered = scrubbed ? chartData.find(point => point.date === scrubbed && point.chartValue !== null) : undefined
+  const rangeStart = values[0]
+  const hoverChange = hovered && rangeStart ? String((hovered.chartValue ?? 0) - (rangeStart.chartValue ?? 0)) : null
+  const hoverRate = hovered && rangeStart?.chartValue ? String(((hovered.chartValue ?? 0) - rangeStart.chartValue) / rangeStart.chartValue) : null
 
   return <section className="dashboard-chart" aria-label="Portfolio value">
     <div className="panel-heading chart-heading">
       <div className="portfolio-balance">
-        <h2 className="panel-title">Total portfolio value</h2>
-        <p className="balance-value">{money(summary.value, currency, locale)}</p>
-        <div className="balance-change">
-          <span>Daily change</span>
-          {summary.daily_change === null ? <span>Previous valuation required</span> : <strong className={dailyTone}>
-            {DailyArrow && <DailyArrow size={14} aria-hidden="true" />}
-            {signedMoney(summary.daily_change, currency, locale)}
-            {summary.daily_change_pct !== null && <span>({signedPercent(summary.daily_change_pct, locale)})</span>}
-          </strong>}
-        </div>
-        <p className="balance-composition">Holdings + cash</p>
+        <h2 className="panel-title" aria-live="polite">{hovered ? dateLabel(hovered.date, data.settings) : 'Total portfolio value'}</h2>
+        <BalanceValue value={hovered ? hovered.value : summary.value} currency={currency} locale={locale} />
+        {hovered
+          ? <ChangeBadge amount={hoverChange} rate={hoverRate} currency={currency} locale={locale}
+            label={rangeStart ? `since ${dateLabel(rangeStart.date, data.settings)}` : ''} />
+          : summary.daily_change === null
+            ? <div className="balance-change"><span>Daily change</span><span>Previous valuation required</span></div>
+            : <ChangeBadge amount={summary.daily_change} rate={summary.daily_change_pct} label="today" currency={currency} locale={locale} />}
+        <p className="balance-composition">{hovered
+          ? `Net contributions ${money(hovered.net_contributions, currency, locale)}`
+          : 'Holdings + cash'}</p>
       </div>
       <div className="period-control" role="group" aria-label="Portfolio chart time range" title="Applies to portfolio value and historical P&L">
+        <SegmentThumb />
         {PERIODS.map((item) => <button key={item} type="button" aria-pressed={period === item} onClick={() => setPeriod(item)}>{item}</button>)}
       </div>
     </div>
     {values.length > 0
       ? <div className="value-plot" role="figure" aria-label={`Portfolio valuation for ${period}`}>
         <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={chartData} margin={{ left: 0, right: 22, top: 16, bottom: 4 }}>
+          <ComposedChart data={chartData} margin={{ left: 0, right: 22, top: 16, bottom: 4 }}
+            onMouseMove={(state) => setScrubbed(state?.activeLabel == null ? null : String(state.activeLabel))}
+            onMouseLeave={() => setScrubbed(null)}>
             <defs>
               <linearGradient id={fillId} x1="0" x2="0" y1="0" y2="1">
                 <stop offset="0%" stopColor="var(--chart-primary)" stopOpacity={0.17} />
@@ -167,17 +204,7 @@ function ValueChart({ data, period, setPeriod }: Pick<PageProps, 'data'> & {
             <XAxis dataKey="date" ticks={historyTicks(chartData, period)} tickLine={false} axisLine={false} tickMargin={12} minTickGap={18}
               interval="preserveStartEnd" tick={{ fill: 'var(--muted)', fontSize: 11 }}
               tickFormatter={(value: string) => shortDate.format(new Date(`${value}T00:00:00Z`))} />
-            <Tooltip isAnimationActive={false} cursor={{ stroke: 'var(--chart-secondary)', strokeDasharray: '3 3' }}
-              content={({ active, payload, label }) => {
-                if (!active || !payload?.length) return null
-                const row = chartData.find((point) => point.date === label)
-                if (!row) return null
-                return <div className="chart-tooltip">
-                  <strong>{dateLabel(row.date, data.settings)}</strong>
-                  <div><i className="legend-line valuation-line" />Portfolio value <b>{money(row.value, currency, locale)}</b></div>
-                  <div><i className="legend-line contribution-line" />Net contributions <b>{money(row.net_contributions, currency, locale)}</b></div>
-                </div>
-              }} />
+            <Tooltip isAnimationActive={false} cursor={{ stroke: 'var(--faint)', strokeWidth: 1 }} content={() => null} />
             <Area type="linear" dataKey="chartValue" stroke="var(--chart-primary)" strokeWidth={2}
               fill={`url(#${fillId})`} fillOpacity={1} connectNulls={false} isAnimationActive={false}
               dot={values.length === 1 ? { r: 4, fill: 'var(--chart-primary)' } : false}
@@ -224,6 +251,7 @@ function Allocation({ data }: Pick<PageProps, 'data'>) {
     <div className="panel-heading">
       <h2 className="panel-title">{view === 'asset' ? 'Allocation' : 'Currency exposure'}</h2>
       <div className="small-segment" role="group" aria-label="Group portfolio allocation by">
+        <SegmentThumb />
         <button type="button" aria-pressed={view === 'asset'} onClick={() => setView('asset')}>Assets</button>
         <button type="button" aria-pressed={view === 'currency'} onClick={() => setView('currency')}>Currencies</button>
       </div>
@@ -317,14 +345,12 @@ export function Dashboard(props: PageProps) {
             detail={cashNegative
               ? <>Purchases were paid from cash you never deposited. <button className="text-button metric-action" type="button" disabled={funding} onClick={fundPurchases}>Fix it</button></>
               : cashDetail || 'No cash held'} />
-          <Metric label="Total P&L" value={signedValue(pnl.net_pnl_before_fx)} valueTone={signedClass(pnl.net_pnl_before_fx)}
-            detail={chartNumber(pnl.net_pnl_before_fx_pct) === null
-              ? 'At purchase exchange rates'
-              : `${signedPercent(pnl.net_pnl_before_fx_pct, locale)} at purchase exchange rates`} />
-          <Metric label="After FX P&L" value={signedValue(pnl.net_pnl)} valueTone={signedClass(pnl.net_pnl)}
+          <Metric label="Total P&L" value={signedValue(pnl.net_pnl_before_fx)}
+            detail={<ChangeNote rate={pnl.net_pnl_before_fx_pct} locale={locale}>at purchase exchange rates</ChangeNote>} />
+          <Metric label="After FX P&L" value={signedValue(pnl.net_pnl)}
             detail={chartNumber(summary.total_return_pct) === null
               ? 'Including currency moves'
-              : `${signedPercent(summary.total_return_pct, locale)} on ${moneyValue(summary.net_contributions)} invested`} />
+              : <ChangeNote rate={summary.total_return_pct} locale={locale}>on {moneyValue(summary.net_contributions)} invested</ChangeNote>} />
         </dl>
       </section>
     </div>
