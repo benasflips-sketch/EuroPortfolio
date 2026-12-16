@@ -77,6 +77,19 @@ class ExchangeRate(Base):
     payload: Mapped[dict] = mapped_column(JSON)
 
 
+class DividendCache(Base):
+    """Provider dividend dates per listing, refreshed weekly because each lookup is costly."""
+
+    __tablename__ = "dividend_cache"
+
+    workspace: Mapped[str] = mapped_column(String, primary_key=True)
+    ticker: Mapped[str] = mapped_column(String, primary_key=True)
+    exchange: Mapped[str] = mapped_column(String, primary_key=True)
+    fetched_on: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String)
+    payload: Mapped[list] = mapped_column(JSON)
+
+
 class HistoryEntry(Base):
     __tablename__ = "ledger_history"
 

@@ -1,22 +1,38 @@
 """Refresh the observations used by the local portfolio engine."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from math import ceil
 from threading import Lock
 from time import monotonic
 from uuid import uuid4
 
+from sqlalchemy import select
+
 from . import database
-from .database import Book, Close, Database, ExchangeRate, MarketConnection
+from .benchmarks import BENCHMARKS
+from .database import (
+    Book,
+    Close,
+    Database,
+    DividendCache,
+    ExchangeRate,
+    MarketConnection,
+)
 from .engine import analyze
 from .ledger import book_settings
-from .providers import QuoteUnavailable, TwelveDataProvider
+from .providers import PlanUnavailable, QuoteUnavailable, TwelveDataProvider
 from .schedule import Planner
 from .schemas import CURRENCIES, Price
 
 # The basic provider tier allows eight credits per minute; the planner paces the daily allowance.
 CREDITS_PER_REFRESH = 8
 MIN_REFRESH_INTERVAL = 65
+# A dividend lookup is a fundamentals request, which Twelve Data prices at 20 credits.
+DIVIDEND_CREDITS = 20
+DIVIDEND_LOOKUPS_PER_REFRESH = 2
+DIVIDEND_MAX_AGE = timedelta(days=7)
+DIVIDEND_RETRY_AGE = timedelta(days=1)
 
 
 class MarketDisconnected(RuntimeError):
@@ -38,6 +54,10 @@ def _targets(report: dict, settings: dict, prices: list[dict]):
             issues.append(f"{ticker or holding['isin']}: Add a ticker and MIC exchange code to fetch its price.")
         else:
             assets[(ticker, exchange)] = holding["currency"]
+
+    if report["holdings"]:
+        for index in BENCHMARKS:
+            assets.setdefault((index.ticker, index.exchange), index.currency)
 
     benchmark = (settings["benchmark_ticker"], settings["benchmark_exchange"])
     if benchmark[0] and benchmark not in assets:
@@ -68,6 +88,8 @@ class MarketData:
         self.planner = Planner()
         self.planner_revision = ""
         self.result = ("", {})
+        self.backfilled: set[tuple[str, str, str]] = set()
+        self.dividend_lock = Lock()
 
     def status(self, connection: MarketConnection | None = None) -> dict:
         revision, result = self.result
@@ -116,8 +138,12 @@ class MarketData:
             self.planner.reset()
             self.planner_revision = revision
         now = datetime.now(UTC)
+        history_updates, backfill_issue = self._backfill(key, revision, report, prices, now)
+        if backfill_issue:
+            issues.append(backfill_issue)
         due = self.planner.due(targets, now)
-        batch = due[:min(CREDITS_PER_REFRESH, self.planner.credits_left(now))]
+        budget = CREDITS_PER_REFRESH - (1 if history_updates is not None else 0)
+        batch = due[:max(0, min(budget, self.planner.credits_left(now)))]
         if due and not batch:
             issues.append("Today’s Twelve Data credits are used up. Updates resume after midnight UTC.")
         price_updates, rate_updates = [], []
@@ -144,6 +170,9 @@ class MarketData:
                 self.planner.record(target, now)
         self.planner.spend(attempted, now)
         interval = self.planner.stock_interval(targets, now)
+        if history_updates:
+            with self.db.session(write=True) as session:
+                database.upsert_market_records(session, "real", Close, history_updates, provider_updates=True)
         if not batch:
             # Nothing is due: keep the last check's counts and refresh only the schedule details.
             previous = self.result[1] if self.result[0] == revision else {}
@@ -174,3 +203,92 @@ class MarketData:
             }
         self.result = revision, result
         return {"connected": True, **result, "cached": False, "attempted": attempted}
+
+    def _backfill(self, key: str, revision: str, report: dict, prices: list[dict], now: datetime):
+        """Fetch the full daily history of one benchmark that lacks it. None when nothing was tried."""
+        if not report["history"] or not report["holdings"] or self.planner.credits_left(now) < 1:
+            return None, None
+        start = report["history"][0]["date"]
+        for index in BENCHMARKS:
+            marker = revision, index.ticker, index.exchange
+            if marker in self.backfilled:
+                continue
+            dates = [row["date"] for row in prices if (row["ticker"], row["exchange"]) == (index.ticker, index.exchange)]
+            if dates and min(dates) <= (start + timedelta(days=6)).isoformat():
+                self.backfilled.add(marker)
+                continue
+            self.backfilled.add(marker)
+            self.planner.spend(1, now)
+            try:
+                closes = self.provider.history(key, index.ticker, index.exchange, start - timedelta(days=7))
+            except QuoteUnavailable as error:
+                return [], f"{index.name} history: {error}"
+            return [close.model_dump(mode="json") for close in closes], None
+        return None, None
+
+    def dividend_cache(self, workspace: str) -> tuple[dict, str]:
+        """Stored dividend rows per listing, and whether the provider plan supplies them."""
+        with self.db.session() as session:
+            rows = list(session.scalars(select(DividendCache).where(DividendCache.workspace == workspace)))
+            connected = session.get(MarketConnection, workspace) is not None
+        if not connected:
+            return {}, "disconnected"
+        if any(row.status == "plan" for row in rows):
+            return {}, "unavailable"
+        cache = {
+            (row.ticker, row.exchange): [
+                {"ex_date": date.fromisoformat(item["ex_date"]), "amount": Decimal(item["amount"]),
+                 "currency": item.get("currency")} for item in row.payload
+            ] for row in rows if row.status == "ok"
+        }
+        return cache, "available" if rows else "pending"
+
+    def refresh_dividends(self, holdings: list[dict]) -> dict:
+        """Look up dividend dates for listings whose stored data is missing or a week old."""
+        if not self.dividend_lock.acquire(blocking=False):
+            raise MarketRefreshBusy("Dividend dates are already refreshing.")
+        try:
+            with self.db.session() as session:
+                connection = session.get(MarketConnection, "real")
+                if connection is None:
+                    raise MarketDisconnected("Enter a Twelve Data API key in Settings.")
+                key = connection.api_key
+                stored = {(row.ticker, row.exchange): row for row in session.scalars(
+                    select(DividendCache).where(DividendCache.workspace == "real"))}
+            today = date.today()
+            now = datetime.now(UTC)
+            listings = sorted({(row["ticker"], row["exchange"]) for row in holdings
+                               if TwelveDataProvider.valid_ticker(row["ticker"]) and TwelveDataProvider.mic(row["exchange"])})
+            stale = []
+            for listing in listings:
+                row = stored.get(listing)
+                age = today - date.fromisoformat(row.fetched_on) if row else None
+                limit = DIVIDEND_MAX_AGE if row and row.status == "ok" else DIVIDEND_RETRY_AGE
+                if age is None or age >= limit:
+                    stale.append(listing)
+            looked_up, issues = 0, []
+            for ticker, exchange in stale[:DIVIDEND_LOOKUPS_PER_REFRESH]:
+                if self.planner.credits_left(now) < DIVIDEND_CREDITS:
+                    issues.append("Not enough Twelve Data credits left today to look up dividend dates.")
+                    break
+                self.planner.spend(DIVIDEND_CREDITS, now)
+                looked_up += 1
+                try:
+                    rows = self.provider.dividends(key, ticker, exchange, today - timedelta(days=400), today + timedelta(days=365))
+                    status, payload = "ok", [
+                        {"ex_date": row["ex_date"].isoformat(), "amount": str(row["amount"]), "currency": row["currency"]}
+                        for row in rows
+                    ]
+                except PlanUnavailable:
+                    status, payload = "plan", []
+                except QuoteUnavailable as error:
+                    status, payload = "error", []
+                    issues.append(f"{ticker} dividends: {error}")
+                with self.db.session(write=True) as session:
+                    session.merge(DividendCache(workspace="real", ticker=ticker, exchange=exchange,
+                                                fetched_on=today.isoformat(), status=status, payload=payload))
+                if status == "plan":
+                    break
+            return {"looked_up": looked_up, "remaining": max(0, len(stale) - looked_up), "issues": issues}
+        finally:
+            self.dividend_lock.release()

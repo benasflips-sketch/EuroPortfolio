@@ -64,6 +64,8 @@ def test_default_is_empty_and_demo_is_isolated(client):
 def test_market_refresh_updates_holdings_and_preserves_manual_inputs(tmp_path, monkeypatch):
     from backend.app import market
 
+    monkeypatch.setattr(market, "BENCHMARKS", ())  # benchmark quotes are covered by their own test
+
     today = date.today()
     day = today.isoformat()
     fake_key = "test-provider-key"
@@ -180,7 +182,10 @@ def test_provider_rejects_mismatched_listings_and_keeps_api_keys_private(monkeyp
     assert result.value.stop
 
 
-def test_price_refresh_continues_when_fx_response_is_unreadable(tmp_path):
+def test_price_refresh_continues_when_fx_response_is_unreadable(tmp_path, monkeypatch):
+    from backend.app import market
+
+    monkeypatch.setattr(market, "BENCHMARKS", ())
     class FixtureProvider(providers.TwelveDataProvider):
         class FixtureOpener:
             def open(self, request, timeout):
@@ -203,6 +208,9 @@ def test_price_refresh_continues_when_fx_response_is_unreadable(tmp_path):
 
 
 def test_streamed_quotes_update_the_portfolio_and_keep_newer_prices(tmp_path, monkeypatch):
+    from backend.app import market
+
+    monkeypatch.setattr(market, "BENCHMARKS", ())
     timestamp = int(datetime.now(UTC).timestamp())
     stream_events = [
         {"event": "subscribe-status", "status": "ok"},
@@ -801,3 +809,106 @@ def test_unfunded_foreign_buy_hides_currency_loss_until_funded(client):
     assert client.post("/api/transactions/fund-purchases").json() == {"updated": 1}
     holding_after_fx, currency_pnl = figures()
     assert holding_after_fx == currency_pnl == Decimal(-100)
+
+
+def _provider_fixture(calls, dividend_payload):
+    """A Twelve Data stand-in that prices EXM, the two benchmark ETFs and USD."""
+    today = date.today()
+
+    class FixtureProvider(providers.TwelveDataProvider):
+        class FixtureOpener:
+            def open(self, request, timeout):
+                url = urlsplit(request.full_url)
+                query = parse_qs(url.query)
+                calls.append((url.path, query.get("symbol", [""])[0]))
+                symbol = query.get("symbol", [""])[0]
+                if url.path == "/quote":
+                    mic = {"EXM": "XAMS"}.get(symbol, "XETR")
+                    payload = {"symbol": symbol, "mic_code": mic, "datetime": today.isoformat(),
+                               "currency": "EUR", "close": "110"}
+                elif url.path == "/time_series":
+                    start = date.fromisoformat(query["start_date"][0])
+                    values = [{"datetime": (start + timedelta(days=offset)).isoformat(), "close": str(100 + offset)}
+                              for offset in range((today - start).days + 1)]
+                    payload = {"meta": {"symbol": symbol, "currency": "EUR"}, "values": values, "status": "ok"}
+                elif url.path == "/dividends":
+                    payload = dividend_payload(symbol)
+                else:
+                    payload = {"symbol": "USD/EUR", "rate": "0.85", "timestamp": int(datetime.now(UTC).timestamp())}
+                return BytesIO(json.dumps(payload).encode())
+
+        opener = FixtureOpener()
+
+    return FixtureProvider()
+
+
+def test_benchmarks_get_their_history_once_and_feed_the_chart(tmp_path, monkeypatch):
+    from backend.app import market
+
+    calls = []
+    provider = _provider_fixture(calls, lambda symbol: {})
+    with TestClient(create_app(tmp_path / "bench.sqlite3", quote_provider=provider), base_url=API) as session:
+        session.put("/api/market-data/connection", json={"api_key": "test-provider-key"})
+        start = (date.today() - timedelta(days=20)).isoformat()
+        assert session.post("/api/transactions", json={**BUY, "date": start}).is_success
+        monkeypatch.setattr(market, "MIN_REFRESH_INTERVAL", 0)
+        for _ in range(3):
+            assert session.post("/api/market-data/refresh").status_code == 200
+        histories = [symbol for path, symbol in calls if path == "/time_series"]
+        assert sorted(histories) == ["EUNL", "SXR8"]
+        data = portfolio(session)
+        assert [index["id"] for index in data["benchmarks"]] == ["msci_world", "sp500"]
+        first = next(point for point in data["history"] if point["benchmarks"]["msci_world"])
+        assert Decimal(data["history"][-1]["benchmarks"]["msci_world"]) > Decimal(first["benchmarks"]["msci_world"])
+        assert data["markets"] and data["markets"][0]["mic"] == "XAMS"
+
+
+def test_dividend_dates_show_unavailable_without_a_paid_plan(tmp_path):
+    calls = []
+    provider = _provider_fixture(calls, lambda symbol: {"status": "error", "code": 403, "message": "plan"})
+    with TestClient(create_app(tmp_path / "div.sqlite3", quote_provider=provider), base_url=API) as session:
+        assert portfolio(session)["dividend_forecast"]["status"] == "disconnected"
+        session.put("/api/market-data/connection", json={"api_key": "test-provider-key"})
+        assert session.post("/api/transactions", json=BUY).is_success
+        assert portfolio(session)["dividend_forecast"]["status"] == "pending"
+        result = session.post("/api/dividends/refresh").json()
+        assert result["looked_up"] == 1
+        forecast = portfolio(session)["dividend_forecast"]
+        assert forecast["status"] == "unavailable" and forecast["annual"] is None
+        # A plan refusal is retried the next day, not on every page visit.
+        assert session.post("/api/dividends/refresh").json()["looked_up"] == 0
+
+
+def test_dividend_dates_project_announced_and_repeating_payments(tmp_path):
+    today = date.today()
+    last_year = (today - timedelta(days=200)).isoformat()
+    announced = (today + timedelta(days=30)).isoformat()
+    payload = {"meta": {"symbol": "EXM", "currency": "EUR"},
+               "dividends": [{"ex_date": last_year, "amount": 0.5}, {"ex_date": announced, "amount": 0.6}]}
+    provider = _provider_fixture([], lambda symbol: payload)
+    with TestClient(create_app(tmp_path / "div2.sqlite3", quote_provider=provider), base_url=API) as session:
+        session.put("/api/market-data/connection", json={"api_key": "test-provider-key"})
+        assert session.post("/api/transactions", json={**BUY, "quantity": "10"}).is_success
+        assert session.put("/api/prices", json={
+            "ticker": "EXM", "exchange": "XAMS", "date": today.isoformat(), "currency": "EUR", "price": "20",
+        }).is_success
+        session.post("/api/dividends/refresh")
+        forecast = portfolio(session)["dividend_forecast"]
+        assert forecast["status"] == "available"
+        assert [row["estimated"] for row in forecast["upcoming"]] == [False, True]
+        assert forecast["next"]["ex_date"] == announced
+        assert Decimal(forecast["annual"]) == Decimal("11.0")
+        assert Decimal(forecast["yield"]) == Decimal("0.055")
+
+
+def test_settings_store_icon_colours_and_refresh_preferences(client):
+    settings = portfolio(client)["settings"]
+    assert settings["auto_refresh"] is True and settings["asset_colors"] == {}
+    saved = client.put("/api/settings", json={**settings, "asset_colors": {"EXM@XAMS": "#76b900"},
+                                              "auto_refresh": False, "reduce_motion": True})
+    assert saved.status_code == 200, saved.text
+    settings = portfolio(client)["settings"]
+    assert settings["asset_colors"] == {"EXM@XAMS": "#76b900"}
+    assert settings["auto_refresh"] is False and settings["reduce_motion"] is True
+    bad = client.put("/api/settings", json={**settings, "asset_colors": {"EXM@XAMS": "red"}})
+    assert bad.status_code == 422

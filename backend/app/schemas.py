@@ -200,6 +200,18 @@ class Settings(Record):
     date_format: Literal["locale", "iso"] = "locale"
     provider: Literal["manual", "ecb"] = "ecb"
     stream_market_data: bool = False
+    # Refresh quotes on the trading-hours schedule; off means only on request.
+    auto_refresh: bool = True
+    reduce_motion: bool = False
+    # Icon colour per holding key (ticker@exchange), chosen in Holdings.
+    asset_colors: Annotated[dict[str, Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]], Field(max_length=500)] = {}
+
+    @field_validator("asset_colors")
+    @classmethod
+    def short_keys(cls, value):
+        if any(len(key) > 80 for key in value):
+            raise ValueError("Holding keys are at most 80 characters.")
+        return value
 
     @field_validator("benchmark_ticker", "benchmark_exchange", mode="before")
     @classmethod

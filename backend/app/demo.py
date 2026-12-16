@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from random import Random
 
+from .benchmarks import BENCHMARKS
 from .schemas import Price, Rate, Transaction
 
 
@@ -36,6 +37,7 @@ INSTRUMENTS = (
     Instrument("AGGH", "XETR", "iShares Core Global Aggregate Bond", "Bond ETF", "Fixed Income",
                "Global", "EUR", "4.82", "1785", 1),
 )
+INDEX_START = {"EUNL": "88.40", "SXR8": "512.60"}
 BENCHMARK = Instrument("IWDA", "XAMS", "iShares Core MSCI World", "ETF", "Diversified",
                        "Global", "EUR", "91.80", "0", 5)
 
@@ -88,6 +90,19 @@ def demo_records(today: date) -> tuple[list[dict], list[dict], list[dict]]:
         for asset in instruments:
             closes[(day, asset.ticker)] = levels[asset.ticker].quantize(Decimal("0.01"))
         usd_rates[day] = usd_rate.quantize(Decimal("0.000001"))
+
+    # Index trackers for the benchmark chart, on their own random stream so the demo book is unchanged.
+    index_rng = Random(7741)
+    for index in BENCHMARKS:
+        level = Decimal(INDEX_START[index.ticker])
+        for offset in range((today - start).days + 1):
+            day = start + timedelta(days=offset)
+            if day.weekday() > 4:
+                continue
+            if offset:
+                level *= Decimal(10_000 + index_rng.randint(-95, 99) + 4) / 10_000
+            quotes.append(Price(ticker=index.ticker, exchange=index.exchange, date=day, currency=index.currency,
+                                price=level.quantize(Decimal("0.01")), source="demo").model_dump(mode="json"))
 
     transactions: list[dict] = []
 

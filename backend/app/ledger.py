@@ -21,7 +21,8 @@ class LedgerConflict(ValueError):
 
 
 def book_settings(book: Book | None) -> dict:
-    return book.settings if book else Settings().model_dump(mode="json")
+    # Settings saved by an older version lack newer fields; fill them with their defaults.
+    return Settings().model_dump(mode="json") | (book.settings if book else {})
 
 
 def load_book(session: Session, workspace: str) -> Book:

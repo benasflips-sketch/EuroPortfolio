@@ -29,6 +29,8 @@ from .database import (
     MarketConnection,
 )
 from .demo import BENCHMARK, demo_records
+from .dividends import demo_rows as demo_dividend_rows
+from .dividends import forecast as dividend_forecast
 from .engine import analyze, unfunded_purchases, validate_ledger
 from .ledger import (
     LedgerConflict,
@@ -52,6 +54,7 @@ from .providers import (
     QuoteUnavailable,
     TwelveDataProvider,
 )
+from .schedule import market_sessions
 from .schemas import (
     Backup,
     CsvInput,
@@ -215,11 +218,18 @@ def create_app(
             market_data = market.status(connection)
             market_data["stream"] = stream.public_status(connection, settings.get("stream_market_data", False))
         calculations = analyze(transactions, prices, rates, settings)
+        as_of = calculations["summary"]["as_of"]
+        if workspace == "demo":
+            dividend_rows, dividend_status = demo_dividend_rows(transactions, calculations["holdings"], as_of), "available"
+        else:
+            dividend_rows, dividend_status = market.dividend_cache(workspace)
         return jsonable_encoder({
             **calculations, "settings": settings, "workspace": workspace,
             "transactions": [display_transaction(tx) for tx in transactions],
             "prices": prices, "rates": rates, "can_undo": can_undo, "can_redo": can_redo,
             "market_data": market_data,
+            "markets": market_sessions(row["exchange"] for row in calculations["holdings"]),
+            "dividend_forecast": dividend_forecast(calculations["holdings"], dividend_rows, as_of, dividend_status),
         }, custom_encoder={Decimal: str})
 
     @api.post("/transactions", status_code=201)
@@ -369,6 +379,21 @@ def create_app(
         require_real_market(workspace)
         try:
             return market.refresh()
+        except MarketDisconnected as error:
+            raise HTTPException(409, str(error)) from error
+        except MarketRefreshBusy as error:
+            raise HTTPException(429, str(error)) from error
+
+    @api.post("/dividends/refresh")
+    def refresh_dividends(workspace: Workspace = "real"):
+        require_real_market(workspace)
+        with db.session() as session:
+            transactions = [row.payload for row in database.ledger(session, workspace)]
+            settings = book_settings(session.get(Book, workspace))
+            prices, rates = database.prices(session, workspace), database.rates(session, workspace)
+        holdings = analyze(transactions, prices, rates, settings)["holdings"]
+        try:
+            return market.refresh_dividends(holdings)
         except MarketDisconnected as error:
             raise HTTPException(409, str(error)) from error
         except MarketRefreshBusy as error:

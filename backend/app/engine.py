@@ -7,6 +7,8 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, getcontext, localcontext
 from itertools import pairwise
 
+from .benchmarks import BENCHMARKS
+
 ZERO = Decimal(0)
 ONE = Decimal(1)
 DAY = timedelta(days=1)
@@ -621,6 +623,15 @@ class _Portfolio:
                 local_gross = _add(*(_scale(lot.gross_local, _unit_factor(lot.currency, currency)) for lot in position.lots))
                 local_fees = _add(*(_scale(lot.local_fee, _unit_factor(lot.currency, currency)) for lot in position.lots))
             total_return = _add(position.realized, mark.net, position.dividends)
+            # The move since the previous stored close, at today's exchange rate.
+            previous_price = day_change_pct = day_change = None
+            series = self.market.prices.get(key)
+            if price and price_date and series:
+                prior = series.latest(price_date - DAY)
+                previous_price = _decimal(prior[1]["price"]) if prior and _currency(prior[1]) == currency else None
+                if previous_price:
+                    day_change_pct = price / previous_price - ONE
+                    day_change = _scale(mark.value, (price - previous_price) / price) if mark.value is not None else None
             gross_pnl = _add(position.realized_gross, mark.gross)
             lots = []
             for lot in position.lots:
@@ -637,6 +648,7 @@ class _Portfolio:
                 "cost_basis": mark.basis, "price": price, "price_date": price_date,
                 "price_source": observation.get("source") if observation else None,
                 "price_stale": price_date is not None and price_date < day,
+                "previous_price": previous_price, "day_change": day_change, "day_change_pct": day_change_pct,
                 "fx_date": current_fx.date if observation else None,
                 "value": mark.value, "realized": position.realized, "unrealized": mark.net,
                 "dividends": position.dividends, "total_return": total_return,
@@ -877,7 +889,13 @@ def _analyze(transactions, prices, rates, settings, as_of):
                 if performance is not None and ONE + benchmark_twr:
                     benchmark_portfolio = (ONE + performance) / (ONE + benchmark_twr) - ONE
 
+        index_values = {}
+        for index in BENCHMARKS:
+            observed = market.quote((index.ticker, index.exchange), day, historical=True)
+            index_values[index.id] = market.fx(_currency(observed[1]), base, day).convert(
+                _decimal(observed[1]["price"])) if observed else None
         history.append({
+            "benchmarks": index_values,
             "date": day, "value": value, "net_contributions": book.net_contributions,
             "realized": mark["realized"], "unrealized": mark["unrealized"],
             "asset_pnl": mark["asset_pnl"], "currency_pnl": mark["currency_pnl"],
@@ -933,6 +951,10 @@ def _analyze(transactions, prices, rates, settings, as_of):
             {"month": month, "amount": amount} for month, amount in sorted(book.monthly_contributions.items())
         ],
         "benchmark_start": benchmark_start,
+        "benchmarks": [
+            {"id": index.id, "name": index.name, "ticker": index.ticker, "exchange": index.exchange}
+            for index in BENCHMARKS
+        ],
     }
 
 

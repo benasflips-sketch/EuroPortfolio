@@ -67,6 +67,10 @@ class QuoteUnavailable(ProviderUnavailable):
         self.stop = stop
 
 
+class PlanUnavailable(QuoteUnavailable):
+    """The provider answered, but the user's plan does not include this data."""
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -121,15 +125,16 @@ class TwelveDataProvider:
             return QuoteUnavailable("Twelve Data could not find a quote for this symbol and exchange.")
         return QuoteUnavailable("Twelve Data did not return a usable response for this request.")
 
-    def _request(self, path: str, key: str, **params: str) -> dict:
+    def _request(self, path: str, key: str, max_bytes: int | None = None, **params: str) -> dict:
+        limit = max_bytes or self.max_response
         query = urlencode({**params, "apikey": key, "format": "JSON"})
         request = Request(f"{self.endpoint}/{path}?{query}", headers={
             "Accept": "application/json", "User-Agent": "EuroPortfolio/0.1",
         })
         try:
             with self.opener.open(request, timeout=8) as response:
-                body = response.read(self.max_response + 1)
-            if len(body) > self.max_response:
+                body = response.read(limit + 1)
+            if len(body) > limit:
                 raise QuoteUnavailable("Twelve Data returned too much data for this request.")
             data = json.loads(body, parse_float=Decimal)
         except HTTPError as error:
@@ -212,3 +217,64 @@ class TwelveDataProvider:
                 "venue": text["exchange"], "asset_type": text["instrument_type"], "country": text["country"],
             })
         return matches
+
+    def history(self, key: str, ticker: str, exchange: str, start: date) -> list[Price]:
+        """Daily closes from start to today in one request (one credit)."""
+        venue = self.venue(exchange)
+        if not venue or not self.valid_ticker(ticker):
+            raise QuoteUnavailable("Use a ticker and an exchange code such as XNAS or XETR.")
+        data = self._request(
+            "time_series", key, max_bytes=2_000_000, symbol=ticker, interval="1day",
+            start_date=start.isoformat(), outputsize="5000", **self.venue_params(exchange),
+        )
+        meta, values = data.get("meta"), data.get("values")
+        if not isinstance(meta, dict) or not isinstance(values, list):
+            raise QuoteUnavailable("Twelve Data returned an unexpected price history.")
+        currency = meta.get("currency")
+        if meta.get("symbol") != ticker or not isinstance(currency, str):
+            raise QuoteUnavailable("The provider returned a different listing.")
+        closes = []
+        for row in values:
+            try:
+                observed = date.fromisoformat(str(row["datetime"])[:10])
+                price = Price(ticker=ticker, exchange=exchange, date=observed, currency=_currency_code(currency),
+                              price=row["close"], source="twelvedata")
+            except (KeyError, TypeError, ValueError):
+                continue
+            if start <= observed <= date.today() and price.price > 0:
+                closes.append(price)
+        return closes
+
+    def dividends(self, key: str, ticker: str, exchange: str, start: date, end: date) -> list[dict]:
+        """Ex-dates and per-share amounts, including announced future ones.
+
+        The dividends endpoint is only part of paid Twelve Data plans; on the free plan the
+        provider answers 403, which raises PlanUnavailable.
+        """
+        if not self.venue(exchange) or not self.valid_ticker(ticker):
+            raise QuoteUnavailable("Use a ticker and an exchange code such as XNAS or XETR.")
+        try:
+            data = self._request(
+                "dividends", key, symbol=ticker, start_date=start.isoformat(), end_date=end.isoformat(),
+                **self.venue_params(exchange),
+            )
+        except QuoteUnavailable as error:
+            if "different plan" in str(error):
+                raise PlanUnavailable("Dividend dates need a paid Twelve Data plan.") from None
+            raise
+        rows = data.get("dividends")
+        if not isinstance(rows, list):
+            raise QuoteUnavailable("Twelve Data returned an unexpected dividend response.")
+        meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+        currency = meta.get("currency") if isinstance(meta.get("currency"), str) else None
+        result = []
+        for row in rows:
+            try:
+                ex_date = date.fromisoformat(str(row["ex_date"])[:10])
+                amount = Decimal(str(row["amount"]))
+            except (KeyError, TypeError, ValueError, ArithmeticError):
+                continue
+            if amount > 0:
+                result.append({"ex_date": ex_date, "amount": amount,
+                               "currency": _currency_code(currency) if currency else None})
+        return sorted(result, key=lambda row: row["ex_date"])

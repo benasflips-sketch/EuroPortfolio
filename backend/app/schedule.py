@@ -207,3 +207,53 @@ class Planner:
         opens = datetime.combine(local_day, session.opens, session.zone)
         if observed < local_day and self.is_open(target, now) and now >= opens + HOLIDAY_GRACE:
             self.quiet[target] = local_day
+
+
+VENUE_NAMES: dict[str, tuple[str, str]] = {
+    "XNAS": ("Nasdaq", "New York"), "XNYS": ("NYSE", "New York"), "ARCX": ("NYSE Arca", "New York"),
+    "XASE": ("NYSE American", "New York"), "BATS": ("Cboe", "Chicago"), "XTSE": ("TSX", "Toronto"),
+    "XETR": ("Xetra", "Frankfurt"), "XFRA": ("Börse Frankfurt", "Frankfurt"), "XLON": ("LSE", "London"),
+    "XAMS": ("Euronext", "Amsterdam"), "XPAR": ("Euronext", "Paris"), "XBRU": ("Euronext", "Brussels"),
+    "XLIS": ("Euronext", "Lisbon"), "XDUB": ("Euronext", "Dublin"), "XMIL": ("Borsa Italiana", "Milan"),
+    "XMAD": ("BME", "Madrid"), "XSWX": ("SIX", "Zurich"), "XWBO": ("Wiener Börse", "Vienna"),
+    "XSTO": ("Nasdaq", "Stockholm"), "XCSE": ("Nasdaq", "Copenhagen"), "XHEL": ("Nasdaq", "Helsinki"),
+    "XOSL": ("Oslo Børs", "Oslo"), "XTKS": ("Tokyo SE", "Tokyo"), "XASX": ("ASX", "Sydney"),
+}
+
+
+def market_sessions(exchanges, now: datetime | None = None) -> list[dict]:
+    """Opening state of each venue the portfolio holds, for the overview's Markets card.
+
+    Holidays are not known in advance, so a venue can show as open on a public holiday.
+    """
+    now = now or datetime.now(UTC)
+    venues = []
+    for exchange in exchanges:
+        venue = TwelveDataProvider.venue(exchange or "")
+        if venue and venue not in venues and venue in SESSIONS:
+            venues.append(venue)
+    result = []
+    for venue in venues:
+        session = SESSIONS[venue]
+        windows = _sessions_around(session, now)
+        current = next(((opens, closes) for opens, closes in windows if opens <= now < closes), None)
+        upcoming = None
+        if current is None:
+            local = now.astimezone(session.zone).date()
+            for offset in range(8):
+                day = local + timedelta(days=offset)
+                if day.weekday() >= 5:
+                    continue
+                opens = datetime.combine(day, session.opens, session.zone)
+                if opens > now:
+                    upcoming = opens, datetime.combine(day, session.closes, session.zone)
+                    break
+        opens, closes = current or upcoming
+        name, city = VENUE_NAMES.get(venue, (venue, ""))
+        length = (closes - opens).total_seconds()
+        result.append({
+            "mic": venue, "name": name, "city": city, "open": current is not None,
+            "opens_at": opens.astimezone(UTC).isoformat(), "closes_at": closes.astimezone(UTC).isoformat(),
+            "progress": round(min(1, max(0, (now - opens).total_seconds() / length)), 4) if current else 0,
+        })
+    return sorted(result, key=lambda row: (not row["open"], row["name"], row["city"]))
